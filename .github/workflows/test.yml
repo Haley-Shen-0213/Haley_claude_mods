@@ -1,0 +1,39 @@
+# 開發流程自動測試（共用母版）；由該專案主代理依專案調整：
+#   python-version、子資料夾（backend/ 等）、前端（Node）、需要 Windows 才能跑的測試改 runs-on: windows-latest
+name: test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: 依 requirements 安裝
+        run: |
+          python -m pip install --upgrade pip
+          if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
+          if [ -f pyproject.toml ]; then pip install -e . ; fi
+
+      - name: 語法檢查
+        run: python -m compileall -q .
+
+      - name: 測試
+        run: |
+          if [ -d tests ]; then
+            pip install pytest
+            python -m pytest -q
+          else
+            echo "沒有 tests 資料夾：只做安裝與語法檢查"
+          fi

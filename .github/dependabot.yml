@@ -1,0 +1,13 @@
+# 開發流程 Dependabot 設定（共用母版）。它開的 PR 目標是 main，照樣走 F／A 雙驗才合併。
+version: 2
+updates:
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 2
