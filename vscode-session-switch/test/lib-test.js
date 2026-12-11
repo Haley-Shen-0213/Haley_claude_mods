@@ -1,6 +1,6 @@
 // 路徑： test\lib-test.js
 // lib.js 的單元測試（不需安裝任何套件）：名稱清理、session 與終端機配對與排序、進度條種類（待辦清單／工作流程）、狀態列文字（含 Fable）、
-// 面板 HTML 跳脫、Windows Terminal 切換的脈絡與結果說明、找收集程式。用法：node test/lib-test.js
+// 面板 HTML 跳脫、Windows Terminal 切換的脈絡與結果說明、找收集程式、agy 列的顯示。用法：node test/lib-test.js
 'use strict'
 const assert = require('assert')
 const fs = require('fs')
@@ -128,6 +128,17 @@ check('找收集程式：設定值、settings.json 的 CLAUDE_CODE_PLUGIN_DIRS',
   } finally {
     fs.rmSync(home, { recursive: true, force: true })
   }
+})
+
+check('agy 的 session：工具名稱寫 agy，狀態與標題照常顯示', () => {
+  assert.deepStrictEqual(['claude', 'codex', 'agy', undefined].map(lib.toolName), ['Claude', 'Codex', 'agy', 'Claude'])
+  const agy = { no: 6, tool: 'agy', pid: 66, pids: [66, 67], state: 'running', title: '審查草稿', project: 'zeta', pendingTools: [], lastActivity: NOW - 4, turn: { seconds: 75 } }
+  const html = lib.renderBoard({ now: NOW, stallMinutes: 10, counts: { running: 1 }, usage: { claude: {} }, sessions: [agy] }, [], null)
+  assert.ok(html.includes('<span class="r-tool">agy</span>'))
+  assert.ok(html.includes('data-key="agy:66"'))
+  assert.ok(html.includes('審查草稿'))
+  assert.ok(html.includes('class="row st-running"'))
+  assert.ok(html.includes('agy · zeta'), '滑鼠停留說明的工具名稱')
 })
 
 console.log(`通過：${passed} 項`)

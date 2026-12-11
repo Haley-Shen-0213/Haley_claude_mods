@@ -4,17 +4,17 @@
 
 | 資料夾 | 是什麼 |
 |---|---|
-| [`haley-cockpit/`](haley-cockpit/) | Claude Code mod「駕駛艙」：本機所有 Claude／Codex session 的總覽與帳號用量（含 Fable 額度）、可快速切換的 session 清單（VS Code 或 Windows Terminal）、子代理與工作流程、編輯熱點、讀取紀錄、回合時間軸、git worktree、專案檔案樹；一個指令開啟全部面板；另附一支狀態列程式 |
+| [`haley-cockpit/`](haley-cockpit/) | Claude Code mod「駕駛艙」：本機所有 Claude／Codex／agy（Antigravity CLI）session 的總覽與帳號用量（含 Fable 額度）、可快速切換的 session 清單（VS Code 或 Windows Terminal）、子代理與工作流程、編輯熱點、讀取紀錄、回合時間軸、git worktree、專案檔案樹；一個指令開啟全部面板；另附一支狀態列程式 |
 | [`vscode-session-switch/`](vscode-session-switch/) | 配套的 VS Code 擴充：狀態列右側顯示用量；右側欄「Claude 駕駛艙」每個 session 一條進度條，名稱和終端機分頁相同，點一下切到該終端機（VS Code 或 Windows Terminal） |
 
 > ⚠️ **使用前請先讀完下方〈免責聲明〉。** 這是個人工具，不是官方產品。
 
 ## 免責聲明
 
-1. **非官方**：本專案是個人自製的工具，與 Anthropic、OpenAI、Microsoft 沒有任何關係，也未經它們審核、認可或背書。Claude、Claude Code、Codex、ChatGPT、Visual Studio Code 等名稱與商標屬於各自的所有者。
-2. **API 可能變動**：Claude Code 的 mod（函式掛鉤外掛）API 目前是搶先體驗（early access），官方註明各版本之間可能變動而不另行通知。本專案只在這個環境測試過：Windows 11、Claude Code 2.1.301／2.1.302／2.1.317、Codex CLI 0.163、VS Code 1.138、Python 3.13。其他版本或平台可能部分或完全無法運作。
+1. **非官方**：本專案是個人自製的工具，與 Anthropic、OpenAI、Microsoft、Google 沒有任何關係，也未經它們審核、認可或背書。Claude、Claude Code、Codex、ChatGPT、Visual Studio Code、Antigravity 等名稱與商標屬於各自的所有者。
+2. **API 可能變動**：Claude Code 的 mod（函式掛鉤外掛）API 目前是搶先體驗（early access），官方註明各版本之間可能變動而不另行通知。本專案只在這個環境測試過：Windows 11、Claude Code 2.1.301／2.1.302／2.1.317、Codex CLI 0.163、agy 1.5.29、VS Code 1.138、Python 3.13。其他版本或平台可能部分或完全無法運作。
 3. **依現狀提供，不負擔保責任**：本專案依「現狀」提供，不附任何明示或默示的保證，包括但不限於適售性、特定用途適用性與不侵權。因使用或無法使用本專案而產生的任何直接或間接損失，例如資料遺失、帳號用量或費用消耗、工作中斷、設定檔損壞，作者概不負責；使用風險由使用者自行承擔。[MIT 授權條款](LICENSE)中的免責條款同樣適用，以英文原文為準。
-4. **會讀取你的 session 紀錄**：為了顯示進度，本工具會在你的電腦上讀取 Claude Code 與 Codex 的 session 紀錄檔（`~/.claude/projects/`、`~/.codex/sessions/` 等），這些檔案可能含有你的程式碼、提示與 AI 回覆。所有解析都在本機進行：本工具自己不連網、不上傳，也不修改那些紀錄檔（間接例外有兩個：為了顯示 Fable 這類模型專屬額度，背景每 5 分鐘會執行一次官方的 `claude -p /usage` 指令；開啟自動更新時，開啟 mod 會執行官方的 `claude plugin marketplace update` 與 `claude plugin update`。連網的都是官方程式，本工具只解析它們印出的文字，不碰你的登入憑證）。面板會在畫面上顯示 session 標題與待辦項目的文字，檔案樹會顯示你的資料夾與檔名，在共用螢幕、錄影或受管理的電腦上使用前，請自行評估風險。完整清單見〈會讀寫哪些檔案〉。
+4. **會讀取你的 session 紀錄**：為了顯示進度，本工具會在你的電腦上讀取 Claude Code 與 Codex 的 session 紀錄檔（`~/.claude/projects/`、`~/.codex/sessions/` 等），以及 agy 的對話摘要資料庫與日誌（`~/.gemini/antigravity-cli/`），這些檔案可能含有你的程式碼、提示與 AI 回覆。所有解析都在本機進行：本工具自己不連網、不上傳，也不修改那些紀錄檔（間接例外有兩個：為了顯示 Fable 這類模型專屬額度，背景每 5 分鐘會執行一次官方的 `claude -p /usage` 指令；開啟自動更新時，開啟 mod 會執行官方的 `claude plugin marketplace update` 與 `claude plugin update`。連網的都是官方程式，本工具只解析它們印出的文字，不碰你的登入憑證）。面板會在畫面上顯示 session 標題與待辦項目的文字，檔案樹會顯示你的資料夾與檔名，在共用螢幕、錄影或受管理的電腦上使用前，請自行評估風險。完整清單見〈會讀寫哪些檔案〉。
 5. **會操作你的視窗**：點選切換到 Windows Terminal 裡的 session 時，本工具會用 Windows 的 UI Automation 讀取 Windows Terminal 視窗的分頁名稱、選取對應的分頁並把視窗帶到前景。只在你主動點選或輸入 `/go` 時才會執行；找不到唯一對應的分頁時不會亂選。
 6. **數字是推算的**：用量百分比、重置倒數、預估剩餘時間與停滯判斷，都是依本機紀錄，以及各 session 最近一次收到的回應推算，可能落後，也可能與官方顯示不同。請以官方介面（例如 Claude Code 的 `/usage`）為準，不要依這些數字做計費或排程決策。
 7. **不保證維護**：本專案可能隨時停止更新，也可能不經通知修改或移除功能。
@@ -29,7 +29,7 @@
 | `/cockpit-config` | 選擇 `/cockpit` 一次要開哪些面板：每個面板一個開關，點一列（或按編號）切換，馬上生效；也可在 `/config` 或桌面版的外掛設定頁切換。個別指令不受影響。 |
 | `/cockpit-version` | 版本查詢：目前版本、安裝方式（市集或從資料夾載入）、更新模式、上次查到的市集最新版與查詢時間；只讀本機紀錄。`/cockpit-version check` 馬上向市集查一次（只限市集安裝，不受一小時一次的限制）。 |
 | `/go` | 列出編號的 session；`/go 3` 或 `/go 名稱` 切到那個 session 的終端機。 |
-| `/session-board` | 帳號用量（Claude 5 小時／7 天、Fable 等模型額度、Codex）與所有 session 的狀態、進度、context 比例；點一列切到該 session 的終端機（VS Code 或 Windows Terminal）。<br><br><img src="docs/acceptance/03-session-board.png" alt="/session-board：帳號用量與 session 清單" width="720"> |
+| `/session-board` | 帳號用量（Claude 5 小時／7 天、Fable 等模型額度、Codex）與所有 session（Claude、Codex、agy）的狀態、進度、context 比例；點一列切到該 session 的終端機（VS Code 或 Windows Terminal）。<br><br><img src="docs/acceptance/03-session-board.png" alt="/session-board：帳號用量與 session 清單" width="720"> |
 | `/agent-board` | 子代理與工作流程派出的代理：依階段分組，顯示進度、狀態與已執行時間。<br><br><img src="docs/acceptance/04-agent-board.png" alt="/agent-board：工作流程的代理清單" width="720"> |
 | `/edit-heatmap` | 本 session 各檔案被 Edit／Write 修改的次數排行。<br><br><img src="docs/acceptance/05-edit-heatmap.png" alt="/edit-heatmap：編輯熱點" width="720"> |
 | `/read-map` | 本 session（含子代理）讀了哪些檔案：開場自動載入的規範檔、Read 工具的次數與涵蓋行數（完整／部分）、Bash／PowerShell 從指令文字推測的讀檔、Grep／Glob 次數。 |
@@ -50,15 +50,16 @@ ctx ███▍░░░░░░ 34% · $3.42 │ session 5：執行中 3 · �
 
 ### 判斷規則
 
-- **執行中／閒置**：Claude 看 `~/.claude/sessions/<pid>.json` 的狀態；Codex 看最後一個任務事件是不是 `task_started`。
+- **執行中／閒置**：Claude 看 `~/.claude/sessions/<pid>.json` 的狀態；Codex 看最後一個任務事件是不是 `task_started`；agy 看對話摘要資料庫的 `status`（`RUNNING` 或 `IDLE`），剛開、還沒開始對話的算閒置。
 - **停滯**：執行中，但超過門檻（預設 10 分鐘，可在 `/config` 調整）沒有新紀錄。
 - **預估剩餘時間**：有待辦清單時，依「已耗時 ÷ 已完成 × 未完成」估算；沒有清單顯示「無計畫」。沒有清單但有工作流程在跑時，進度改看代理的完成數。
-- **名稱與標題**：Claude 取自紀錄檔裡 Claude Code 自己產生的標題，`/rename` 取過名字的以自訂名稱為準；在 VS Code 終端機裡的 session，名稱用終端機分頁名稱（需要 VS Code 擴充）。Codex 取自 `~/.codex/session_index.jsonl` 的 thread 名稱。
+- **名稱與標題**：Claude 取自紀錄檔裡 Claude Code 自己產生的標題，`/rename` 取過名字的以自訂名稱為準；在 VS Code 終端機裡的 session，名稱用終端機分頁名稱（需要 VS Code 擴充）。Codex 取自 `~/.codex/session_index.jsonl` 的 thread 名稱。agy 取自對話摘要資料庫的標題。
 - **context 比例**：最後一次請求的輸入 token（含快取）除以視窗大小，與官方狀態列同一算法；剛 `/compact` 完、下一次請求之前留白。
 - **用量**：每個 session 只知道自己最近一次回應時的數字，閒置 session 的狀態列仍會一直重畫舊數字。本工具記住每個 session 上次回報的值，值有變才代表剛收到新回應並採用，比原本低也照用（例如用了清除券之後）；值沒變的不採用。Codex 的額度從最近修改的紀錄檔讀，VS Code、子代理裡的 Codex 也算。Fable 這類模型專屬額度，由背景定期執行官方 `/usage` 取得（見免責聲明第 4 點）。
 - **讀取紀錄**：分段讀到檔尾也算完整（行數取聯集）；Grep／Glob 只有搜尋條件，只計次數；Bash／PowerShell 是從指令文字推測，腳本裡讀的檔看不到，也可能多列。讀過不等於讀懂，只表示內容進過 context。
 - **工作流程的代理**：官方的子代理清單不含工作流程派出的代理，所以直接讀 session 資料夾底下各代理的描述檔與對話紀錄；最後一列是結束回合的結果就算完成。
 - **Codex 的對應**：Codex 紀錄檔沒有程序編號，改用「codex.exe 啟動時間與 rollout 檔名時間相差 15 秒內」對應；用 `codex resume` 接續的舊 session 可能對應不到。
+- **agy 的對應**：agy 的命令列沒有對話 id，改用 agy 自己的日誌：每個 agy 程序寫一份 `log/cli-<啟動時間>.log`，開頭記著程序編號，建立或接續對話時記著對話 id。以「檔名時間與 agy.exe 啟動時間相差 15 秒內、日誌裡的程序編號相同」找到日誌，取最後一個對話 id；再看那個對話的鎖檔（`presence/<id>.lock`）是否被鎖住來核對，沒被鎖住就不採用。日誌對不到的程序只剩一個、沒人認領的被鎖對話也只剩一個時，用排除法配對；其他情況顯示「未對應」。檢查鎖檔只開檔讀 1 個位元組後立刻關閉，自己不上鎖，不影響 agy 取得或釋放鎖。
 - **編號**：依 session 啟動時間固定編號，與狀態無關；`/go`、狀態列、各面板是同一套。
 - **不列入總覽的 session**：不在終端機裡的（例如 VS Code 的 Claude 面板在背景開的），點了也切不過去。
 - **切換 Windows Terminal 分頁**：依分頁名稱對應 session 標題；分頁被改過名時用排除法或啟動順序推定（會註明），推定不出唯一一個就不切。只認 Windows Terminal；Windows 不允許背景程式搶前景，視窗不一定能自動帶到最前面。
@@ -69,7 +70,7 @@ ctx ███▍░░░░░░ 34% · $3.42 │ session 5：執行中 3 · �
 - Claude Code 2.1.287 以上（mod API；測試於 2.1.301、2.1.302、2.1.317）
 - Python 3.10 以上（只用標準函式庫，不需安裝套件）
 - Windows PowerShell 5.1（Windows 內建；切換 Windows Terminal 分頁時使用）
-- 選用：Codex CLI（顯示 Codex 的 session 與額度）、VS Code（點一列切換 VS Code 終端機）、Windows Terminal（點一列切換分頁）
+- 選用：Codex CLI（顯示 Codex 的 session 與額度）、agy（Antigravity CLI，顯示 agy 的 session）、VS Code（點一列切換 VS Code 終端機）、Windows Terminal（點一列切換分頁）
 
 ### 安裝
 
@@ -145,6 +146,9 @@ code --install-extension <上一步印出的 .vsix 路徑>
 - `~/.claude/settings.json`：只讀 `pluginConfigs` 裡本外掛的設定值
 - `~/.claude/projects/*/<session>/subagents/workflows/*/agent-*.meta.json`、`agent-*.jsonl`：工作流程代理的描述檔與對話紀錄；只擷取描述、階段、時間、工具名稱與次數、token 數，不擷取內文
 - `~/.codex/sessions/**/rollout-*.jsonl`、`~/.codex/session_index.jsonl`：Codex 的紀錄與標題
+- `~/.gemini/antigravity-cli/conversation_summaries.db`：agy 的對話摘要資料庫，以唯讀模式開啟；只讀對話 id、標題、狀態、最後修改與最後輸入時間、工作區，不讀對話內文
+- `~/.gemini/antigravity-cli/log/cli-*.log`：agy 的日誌；只擷取程序編號、對話 id、工作區路徑三種固定格式的行
+- `~/.gemini/antigravity-cli/presence/*.lock`：agy 的鎖檔；開檔讀 1 個位元組後立刻關閉，只用來判斷是否被鎖住，不上鎖、不寫入
 - Windows 的程序清單：程序編號、父程序、執行檔名、啟動時間
 - 專案資料夾的檔名與檔案大小（`/file-tree` 展開時才讀，只列名稱，不讀檔案內容）
 - `~/.claude/skills/*/SKILL.md`、`<入口資料夾>/.claude/skills/*/SKILL.md`（打開選配時加上 `~/.agents/skills/*/SKILL.md`）：`/skill-board` 只讀開頭 `---` 之間的 `name`、`description`，不讀本文與其他檔案
@@ -155,7 +159,7 @@ code --install-extension <上一步印出的 .vsix 路徑>
 - `usage.json`、`usage_history.jsonl`：用量快取與走勢樣本（保留 8 天）
 - `ctx/<session>.json`：各 Claude session 的狀態列回報的 context 比例與花費（每個 session 一個小檔，可隨時刪除）
 - `terminals/terminals-<程序編號>.json`：VS Code 擴充回報的終端機名稱（每個 VS Code 視窗一份，關閉視窗時刪除）
-- `cache/`：紀錄檔的增量解析結果（數字、待辦文字、讀寫過的檔案路徑、工作流程代理的進度）
+- `cache/`：紀錄檔的增量解析結果（數字、待辦文字、讀寫過的檔案路徑、工作流程代理的進度；agy 日誌的程序編號、對話 id、工作區路徑）
 - `switch-request.json`、`switch-ack.json`：和 VS Code 擴充交換的切換請求與回覆
 - `switch-context.json`、`switch-context-vscode-<程序編號>.json`：交給 Windows Terminal 切換程式的脈絡（目標與其他 session 的分頁名稱、程序編號、啟動時間）
 - `usage-refresh.lock`：背景查詢 Fable 額度時的鎖，避免同時啟動兩個

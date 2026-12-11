@@ -130,6 +130,11 @@ function rowKey(row) {
   return `${row.tool}:${row.pid}`
 }
 
+/** 面板上的工具名稱：agy 照指令名寫小寫。 */
+function toolName(tool) {
+  return tool === 'codex' ? 'Codex' : tool === 'agy' ? 'agy' : 'Claude'
+}
+
 /** session 開在 Windows Terminal 或其他主控台（不是 VS Code 整合終端機）：切換要靠 switch_terminal.ps1 選分頁。 */
 function isTerminalHost(row) {
   return row.host === 'wt' || row.host === 'console'
@@ -231,13 +236,13 @@ function renderBoard(data, terminals, activePid) {
     if (row.lastError) meta.push('<span class="lvl-bad">上回合錯誤</span>')
     const task = [row.title && row.title !== name ? row.title : '', row.plan && row.plan.current ? row.plan.current : ''].filter(Boolean).join(' · ')
     const where = term ? '' : isTerminalHost(row) ? '（在 Windows Terminal，點一下切過去）' : row.window ? `（在另一個 VS Code 視窗：${row.window}）` : '（不在這個視窗）'
-    const tip = [`${name}`, `${row.tool === 'codex' ? 'Codex' : 'Claude'} · ${row.project || ''}`, row.cwd || '', row.model ? `模型 ${row.model}` : '', `程序 ${row.pid}`]
+    const tip = [`${name}`, `${toolName(row.tool)} · ${row.project || ''}`, row.cwd || '', row.model ? `模型 ${row.model}` : '', `程序 ${row.pid}`]
       .filter(Boolean)
       .join('\n')
     parts.push(
       `<div class="row st-${st.cls}${isActive ? ' active' : ''}" data-key="${escapeHtml(rowKey(row))}" tabindex="0" title="${escapeHtml(tip)}">` +
         `<div class="r-head"><span class="dot"></span>${row.no ? `<span class="r-no">${escapeHtml(row.no)}</span>` : ''}<span class="r-name">${escapeHtml(name)}</span>` +
-        `<span class="r-tool">${row.tool === 'codex' ? 'Codex' : 'Claude'}</span></div>` +
+        `<span class="r-tool">${toolName(row.tool)}</span></div>` +
         `<div class="bar p-${prog.kind}"><i data-pct="${prog.pct}"></i></div>` +
         `<div class="r-meta"><span class="r-state">${escapeHtml(st.label)}</span><span>${escapeHtml(prog.text)}</span>` +
         meta.map(m => (m.startsWith('<span') ? m : `<span>${escapeHtml(m)}</span>`)).join('') +
@@ -312,6 +317,7 @@ module.exports = {
   renderBoard,
   rowKey,
   span,
+  toolName,
   usageItems,
   usageTooltip,
 }
