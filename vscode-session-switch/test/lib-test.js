@@ -1,6 +1,6 @@
 // 路徑： test\lib-test.js
 // lib.js 的單元測試（不需安裝任何套件）：名稱清理、session 與終端機配對與排序、進度條種類（待辦清單／工作流程）、狀態列文字（含 Fable）、
-// 面板 HTML 跳脫、Windows Terminal 切換的脈絡與結果說明、找收集程式。用法：node test/lib-test.js
+// 面板 HTML 跳脫、ctx 比例與上限、Windows Terminal 切換的脈絡與結果說明、找收集程式。用法：node test/lib-test.js
 'use strict'
 const assert = require('assert')
 const fs = require('fs')
@@ -91,6 +91,19 @@ check('面板 HTML：名稱取自終端機、內容跳脫、標出目前的終�
   assert.ok(html.includes('<span class="r-no">4</span>'), '顯示編號')
   assert.ok(html.includes('代理 8/16 · 約 26分40秒'), '沒有待辦清單時用工作流程的完成代理數')
   assert.ok(html.includes('（在 Windows Terminal，點一下切過去）'))
+})
+
+check('側欄 ctx：比例以自動壓縮門檻為準並標上限（k／M），舊資料沒有上限只顯示比例', () => {
+  assert.deepStrictEqual([400000, 1000000, 1500000, 166000, 999600, 512].map(lib.shortTokens), ['400k', '1M', '1.5M', '166k', '1M', '512'])
+  const capped = lib.ctxMeta({ pct: 83.5, size: 400000 })
+  assert.ok(capped.includes('ctx 84% /400k'), capped)
+  assert.ok(capped.includes('class="lvl-bad"'))
+  assert.ok(capped.includes('自動壓縮門檻') && capped.includes('上限 400k'))
+  assert.ok(lib.ctxMeta({ pct: 25, size: 1000000 }).includes('ctx 25% /1M'))
+  const old = lib.ctxMeta({ pct: 62 })
+  assert.ok(old.includes('>ctx 62%</span>') && !old.includes('% /'), old)
+  const html = lib.renderBoard({ now: NOW, stallMinutes: 10, counts: {}, usage: {}, sessions: [{ ...rows[0], ctx: { pct: 83.5, size: 400000, window: 1000000 } }] }, terminals, null)
+  assert.ok(html.includes('ctx 84% /400k'), '面板每列標上限')
 })
 
 check('Windows Terminal 的 session：只認 wt 與 console，脈絡含目標分頁名稱與同在 Windows Terminal 的其他 session', () => {
