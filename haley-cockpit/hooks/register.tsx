@@ -33,8 +33,8 @@ const SLOW_MS = 30000 // 編輯熱點、回合時間軸：解析是增量的，�
 const ACK_TRIES = 8
 
 // 工具標籤：寬版寫全名（agy 照指令名寫小寫）；窄版縮成兩個字母的前綴（沿用使用者的命名習慣：CL＝Claude、CX＝Codex、AG＝agy）
-const toolLabel = (tool: string): string => (tool === 'agy' ? 'agy' : toolName(tool))
-const toolTag = (tool: string): string => (tool === 'codex' ? 'CX' : tool === 'agy' ? 'AG' : 'CL')
+const toolLabel = (tool: CockpitSession['tool']): string => (tool === 'agy' ? 'agy' : toolName(tool))
+const toolTag = (tool: CockpitSession['tool']): string => (tool === 'codex' ? 'CX' : tool === 'agy' ? 'AG' : 'CL')
 
 const PANES = {
   board: { id: 'session-board', title: 'Session 總覽' },

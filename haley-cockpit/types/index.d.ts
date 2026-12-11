@@ -17,7 +17,7 @@ export type CockpitPlan = { done: number; total: number; current: string | null;
 export type CockpitWorkflowSummary = { name: string; done: number; total: number; running: number; stalled: number; startedAt: number | null }
 
 export type CockpitSession = {
-  tool: 'claude' | 'codex'
+  tool: 'claude' | 'codex' | 'agy'
   id: string | null
   /** 固定的編號（依 session 啟動時間排）：/go 編號、狀態列清單、各面板用同一套 */
   no: number
