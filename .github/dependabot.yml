@@ -1,0 +1,11 @@
+# 開發流程 Dependabot 設定：依本專案實際的套件清單調整。它開的 PR 目標是 main，照樣走 F／A 雙驗才合併。
+# 沒有 pip 項目：本 repo 沒有 requirements.txt、pyproject.toml，收集程式只用 Python 標準函式庫。
+# 沒有 npm 項目：vscode-session-switch/package.json 沒有 dependencies 與 devDependencies，也沒有鎖定檔。
+# 以後新增 Python 或 npm 相依時，再在這裡補對應的 package-ecosystem。
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 2
