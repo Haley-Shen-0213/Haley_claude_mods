@@ -88,6 +88,31 @@ function agyLongLabel(w) {
   return w && w.windowMinutes ? windowLabel(w.windowMinutes) : (w && w.window) || '視窗'
 }
 
+/** agy 群組名稱換成標籤：去掉結尾的「 Models」「 models」（Gemini Models → Gemini）；去完是空的就照原樣。
+ *  收集器的 usage.py（agy_group_label）與 mod 面板（register.tsx）各有一份同樣的規則，改這裡要一起改。 */
+function agyGroupLabel(name) {
+  const n = String(name == null ? '' : name).trim()
+  for (const suffix of [' Models', ' models']) {
+    if (n.endsWith(suffix) && n.slice(0, -suffix.length).trim()) return n.slice(0, -suffix.length).trim()
+  }
+  return n
+}
+
+/** agy 額度逐組展開成 [{ label, windows }]：依 groups 的順序，沒有視窗的群組略過；
+ *  沒有 groups 的舊資料退回 windows，當作一組沒有名稱的群組（畫面和以前一樣）。 */
+function agyGroups(agy) {
+  if (!agy) return []
+  const groups = Array.isArray(agy.groups) && agy.groups.length ? agy.groups : [{ name: '', windows: agy.windows }]
+  return groups
+    .map(g => ({ label: agyGroupLabel(g && g.name), windows: g && Array.isArray(g.windows) ? g.windows : [] }))
+    .filter(g => g.windows.length > 0)
+}
+
+/** 狀態列最多顯示幾項 agy 額度：每組前 2 個視窗、前 3 組；超過的只在滑鼠說明與面板裡看得到。 */
+const AGY_MAX_GROUPS = 3
+const AGY_PER_GROUP = 2
+const AGY_MAX_ITEMS = AGY_MAX_GROUPS * AGY_PER_GROUP
+
 /** 狀態列的用量項目（各自依用量變色）；沒有資料的視窗不出現。 */
 function usageItems(usage, now) {
   const items = []
@@ -106,8 +131,15 @@ function usageItems(usage, now) {
   ;(claude.models || []).slice(0, 2).forEach((m, i) => add(`m${i}`, `${m.label} 7d`, m))
   const codex = usage && usage.codex
   if (codex && codex.primary) add('x1', `Codex ${codex.primary.windowMinutes === 10080 ? '7d' : codex.primary.windowMinutes === 300 ? '5h' : ''}`.trim(), codex.primary)
-  // agy 額度（背景執行官方 agy usage 取得）：狀態列位置有限，最多顯示兩個視窗；第一個帶「agy」前綴，第二個沿用 Claude 的寫法省略
-  ;((usage && usage.agy && usage.agy.windows) || []).slice(0, 2).forEach((w, i) => add(`a${i + 1}`, i === 0 ? `agy ${agyShortLabel(w)}` : agyShortLabel(w), w))
+  // agy 額度（背景執行官方 agy usage 取得）：每一組各自顯示，依 groups 的順序；狀態列位置有限，每組最多兩個視窗、最多三組（AGY_MAX_ITEMS 項）。
+  // 每組第一個視窗帶「agy 組名」前綴，第二個沿用 Claude 的寫法只寫視窗；項目編號 a1、a2… 依顯示順序接下去
+  let agyNo = 0
+  for (const g of agyGroups(usage && usage.agy).slice(0, AGY_MAX_GROUPS)) {
+    g.windows.slice(0, AGY_PER_GROUP).forEach((w, i) => {
+      agyNo += 1
+      add(`a${agyNo}`, i === 0 ? ['agy', g.label, agyShortLabel(w)].filter(Boolean).join(' ') : agyShortLabel(w), w)
+    })
+  }
   for (const it of items) {
     it.reset = it.resetsAt && it.resetsAt > now ? `${clock(it.resetsAt)}（${span(it.resetsAt - now)}後）重置` : ''
   }
@@ -130,7 +162,7 @@ function usageTooltip(usage, now, loadedAt) {
   const codex = usage && usage.codex
   if (codex && codex.primary) line(`Codex ${windowLabel(codex.primary.windowMinutes)}`, codex.primary)
   if (codex && codex.secondary) line(`Codex ${windowLabel(codex.secondary.windowMinutes)}`, codex.secondary)
-  for (const w of (usage && usage.agy && usage.agy.windows) || []) line(`agy ${agyLongLabel(w)}`, w)
+  for (const g of agyGroups(usage && usage.agy)) for (const w of g.windows) line(['agy', g.label, agyLongLabel(w)].filter(Boolean).join(' '), w)
   const head ='**帳號用量**\n\n| 視窗 | 已用 | 重置 |\n|---|---|---|\n'
   const foot = `\n\n各 session 最近一次收到回應時的數字，可能落後官方 /usage。${loadedAt ? `資料時間 ${clock(loadedAt)}。` : ''}點一下開啟駕駛艙。`
   return rows.length ? head + rows.join('\n') + foot : '還沒有用量資料：任一個 Claude session 收到回應後才會出現。'
@@ -241,7 +273,7 @@ function renderBoard(data, terminals, activePid) {
     gauge(`Codex ${windowLabel(usage.codex.primary && usage.codex.primary.windowMinutes)}`, usage.codex.primary)
     if (usage.codex.secondary) gauge(`Codex ${windowLabel(usage.codex.secondary.windowMinutes)}`, usage.codex.secondary)
   }
-  for (const w of (usage.agy && usage.agy.windows) || []) gauge(`agy ${agyLongLabel(w)}`, w)
+  for (const g of agyGroups(usage.agy)) for (const w of g.windows) gauge(['agy', g.label, agyLongLabel(w)].filter(Boolean).join(' '), w)
   if (!claude.five_hour && !claude.seven_day) parts.push('<p class="muted">Claude 用量要等任一個 session 收到回應後才有數字</p>')
   parts.push('</section>')
 
@@ -332,7 +364,10 @@ function findCollector(configured, home = HOME) {
 }
 
 module.exports = {
+  AGY_MAX_ITEMS,
   DATA_DIR,
+  agyGroupLabel,
+  agyGroups,
   ago,
   buildSwitchContext,
   cleanName,

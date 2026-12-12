@@ -1,5 +1,5 @@
 // 路徑： tests\register.test.ts
-// haley-cockpit 行為測試（claude plugin test）：總覽面板（進度、Fable 用量、ctx 比例與上限、點一列切換、agy 列的標籤與 ctx）、/go、/turn-timeline 編號、/cockpit、
+// haley-cockpit 行為測試（claude plugin test）：總覽面板（進度、Fable 用量、ctx 比例與上限、點一列切換、agy 列的標籤與 ctx、agy 額度逐組顯示）、/go、/turn-timeline 編號、/cockpit、
 // 代理面板的工作流程、讀取紀錄、專案檔案樹、worktree 解析、子代理檢視。
 // 收集器（Python）、切換程式（PowerShell）與檔案系統都用掛鉤假造：測試環境沒有 fs、process，引擎底下沒人回答的呼叫會直接丟錯。
 // $ 上的呼叫在掛鉤裡以 { value } 回答（OpEventResult）。
@@ -787,36 +787,97 @@ test('檔案樹：預設略過 .git，點資料夾展開，點檔名複製絕對
   expect(await ui.find({ type: 'Text', text: /\.git/ })).toBeDefined()
 })
 
-/** agy 帳號額度（背景查官方 agy usage 取得）：畫面顯示的那一組視窗，5 小時在前 */
-const AGY_USAGE = {
-  seenAt: NOW_S - 30,
+/** agy 帳號額度（背景查官方 agy usage 取得）：每一組各自的視窗，5 小時在前；第二組的視窗沒有重置時間（沒用過的群組就是這樣）。
+ *  windows 是舊讀取端用的欄位（Gemini 那一組），畫面依 groups 逐組顯示。 */
+const AGY_GEMINI = {
+  name: 'Gemini Models',
   windows: [
     { id: 'g5', window: '5h', windowMinutes: 300, used: 44, resetsAt: NOW_S + 7200 },
     { id: 'gw', window: 'weekly', windowMinutes: 10080, used: 85, resetsAt: NOW_S + 86400 * 4 },
     { id: 'gx', window: 'monthly', windowMinutes: null, used: null, resetsAt: NOW_S - 60 },
   ],
 }
+const AGY_OTHER = {
+  name: 'Claude and GPT models',
+  windows: [
+    { id: 'c5', window: '5h', windowMinutes: 300, used: 12, resetsAt: null },
+    { id: 'cw', window: 'weekly', windowMinutes: 10080, used: 0, resetsAt: null },
+  ],
+}
+const AGY_USAGE = { seenAt: NOW_S - 30, windows: AGY_GEMINI.windows, groups: [AGY_GEMINI, AGY_OTHER] }
 
-test('總覽面板：用量區多 agy 額度（5 小時、7 天，認不得的視窗照原文、重置後顯示已重置）；沒有 agy 額度時不出現', async ($, on) => {
+test('總覽面板：用量區 agy 額度每一組都顯示、前面標組名（認不得的視窗照原文、重置後顯示已重置、沒有重置時間的只畫比例）；沒有 agy 額度時不出現', async ($, on) => {
   const calls = newCalls()
   world(on, calls)
   await $.command.run(cmd('session-board'))
   const without = await $.ui.mount({ plugin: 'haley-cockpit', surface: 'terminal', component: 'Pane', requestId: 'session-board', props: paneProps('Session 總覽') })
   expect(await without.find({ type: 'Text', text: /Codex 7 天/ })).toBeDefined()
-  expect(await without.find({ type: 'Text', text: /agy 5 小時/ })).toBeUndefined()
-  expect(await without.find({ type: 'Text', text: /agy 7 天/ })).toBeUndefined()
+  expect(await without.find({ type: 'Text', text: /agy/ })).toBeUndefined()
   await without.unmount()
   calls.board = { ...BOARD, usage: { ...BOARD.usage, agy: AGY_USAGE } }
   await $.command.run(cmd('session-board'))
   const ui = await $.ui.mount({ plugin: 'haley-cockpit', surface: 'terminal', component: 'Pane', requestId: 'session-board', props: paneProps('Session 總覽') })
-  expect(await ui.find({ type: 'Text', text: /agy 5 小時/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /agy Gemini 5 小時/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /44%/ })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /agy 7 天/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /agy Gemini 7 天/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /85%/ })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /agy monthly/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /agy Gemini monthly/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /已重置，等下一次回應更新/ })).toBeDefined()
+  // 第二組：組名去掉結尾的 models；沒有重置時間，照樣畫比例、不寫倒數、不報錯
+  expect(await ui.find({ type: 'Text', text: /agy Claude and GPT 5 小時/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /agy Claude and GPT 7 天/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /Models|models/ })).toBeUndefined()
+  const otherRow = textOf(await ui.find({ key: 'u-agy-1-0-c5' }))
+  expect(otherRow).toContain('12%')
+  expect(otherRow).not.toContain('後重置')
+  expect(textOf(await ui.find({ key: 'u-agy-0-0-g5' }))).toContain('2時00分後重置')
   // 其他用量照舊
   expect(await ui.find({ type: 'Text', text: /Codex 7 天/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /Fable 7 天/ })).toBeDefined()
   await ui.unmount()
+})
+
+test('總覽面板：agy 組名讓標籤變長時，用量區的進度條仍對齊、每一列都不超出欄寬（組名很長時標籤截短）', async ($, on) => {
+  const calls = newCalls()
+  world(on, calls)
+  // 第三組的名稱很長：標籤放不下時截短（結尾「…」），不把進度條與比例擠到換行
+  const longGroup = { name: 'An Unusually Long Group Name Models', windows: [{ id: 'l5', window: '5h', windowMinutes: 300, used: 61, resetsAt: NOW_S + 3600 }] }
+  const agy = { ...AGY_USAGE, groups: [...AGY_USAGE.groups, longGroup] }
+  calls.board = { ...BOARD, usage: { ...BOARD.usage, agy }, sparks: { c5: new Array(20).fill(5), c7: new Array(28).fill(8), x1: new Array(28).fill(null) } }
+  await $.command.run(cmd('session-board'))
+  const barStart = (row: string): number => width(row.slice(0, row.search(/[█▏▎▍▌▋▊▉░]/)))
+  for (const cols of [140, 120, 100, 90, 70]) {
+    const ui = await $.ui.mount({
+      plugin: 'haley-cockpit', surface: 'terminal', component: 'Pane', requestId: 'session-board',
+      props: { ...paneProps('Session 總覽'), bodyColumns: cols },
+    })
+    const keys = ['u-c5', 'u-c7', 'u-agy-0-0-g5', 'u-agy-0-1-gw', 'u-agy-1-0-c5', 'u-agy-1-1-cw', 'u-agy-2-0-l5']
+    const rows = new Map<string, string>()
+    for (const key of keys) rows.set(key, textOf(await ui.find({ key })))
+    const tooWide = [...rows].filter(([, text]) => width(text) > cols).map(([key]) => `${cols} 欄：${key}`)
+    expect(tooWide).toEqual([])
+    // 標籤欄一樣寬：Claude 與 agy 各列的進度條從同一格開始
+    const starts = keys.map(k => barStart(rows.get(k) ?? ''))
+    expect(starts.map(s => `${cols} 欄：${s}`)).toEqual(starts.map(() => `${cols} 欄：${starts[0]}`))
+    await ui.unmount()
+  }
+})
+
+test('總覽面板：agy 額度只有舊的 windows、沒有 groups 時，畫面和以前一樣（只有「agy」，沒有組名）', async ($, on) => {
+  const calls = newCalls()
+  world(on, calls)
+  calls.board = { ...BOARD, usage: { ...BOARD.usage, agy: { seenAt: NOW_S - 30, windows: AGY_GEMINI.windows } } }
+  await $.command.run(cmd('session-board'))
+  const ui = await $.ui.mount({ plugin: 'haley-cockpit', surface: 'terminal', component: 'Pane', requestId: 'session-board', props: paneProps('Session 總覽') })
+  expect(await ui.find({ type: 'Text', text: /agy 5 小時/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /agy 7 天/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /Gemini/ })).toBeUndefined()
+  await ui.unmount()
+  // 群組都沒有視窗：整段不出現
+  calls.board = { ...BOARD, usage: { ...BOARD.usage, agy: { seenAt: NOW_S - 30, windows: [], groups: [{ name: 'Gemini Models', windows: [] }] } } }
+  await $.command.run(cmd('session-board'))
+  const none = await $.ui.mount({ plugin: 'haley-cockpit', surface: 'terminal', component: 'Pane', requestId: 'session-board', props: paneProps('Session 總覽') })
+  expect(await none.find({ type: 'Text', text: /agy/ })).toBeUndefined()
+  expect(await none.find({ type: 'Text', text: /Fable 7 天/ })).toBeDefined()
+  await none.unmount()
 })

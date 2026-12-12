@@ -29,7 +29,7 @@
 | `/cockpit-config` | 選擇 `/cockpit` 一次要開哪些面板：每個面板一個開關，點一列（或按編號）切換，馬上生效；也可在 `/config` 或桌面版的外掛設定頁切換。個別指令不受影響。 |
 | `/cockpit-version` | 版本查詢：目前版本、安裝方式（市集或從資料夾載入）、更新模式、上次查到的市集最新版與查詢時間；只讀本機紀錄。`/cockpit-version check` 馬上向市集查一次（只限市集安裝，不受一小時一次的限制）。 |
 | `/go` | 列出編號的 session；`/go 3` 或 `/go 名稱` 切到那個 session 的終端機。 |
-| `/session-board` | 帳號用量（Claude 5 小時／7 天、Fable 等模型額度、Codex、agy 的 5 小時／7 天額度）與所有 session（Claude、Codex、agy）的狀態、進度、context 比例；點一列切到該 session 的終端機（VS Code 或 Windows Terminal）。<br><br><img src="docs/acceptance/03-session-board.png" alt="/session-board：帳號用量與 session 清單" width="720"> |
+| `/session-board` | 帳號用量（Claude 5 小時／7 天、Fable 等模型額度、Codex、agy 每一組的 5 小時／7 天額度）與所有 session（Claude、Codex、agy）的狀態、進度、context 比例；點一列切到該 session 的終端機（VS Code 或 Windows Terminal）。<br><br><img src="docs/acceptance/03-session-board.png" alt="/session-board：帳號用量與 session 清單" width="720"> |
 | `/agent-board` | 子代理與工作流程派出的代理：依階段分組，顯示進度、狀態與已執行時間。<br><br><img src="docs/acceptance/04-agent-board.png" alt="/agent-board：工作流程的代理清單" width="720"> |
 | `/edit-heatmap` | 本 session 各檔案被 Edit／Write 修改的次數排行。<br><br><img src="docs/acceptance/05-edit-heatmap.png" alt="/edit-heatmap：編輯熱點" width="720"> |
 | `/read-map` | 本 session（含子代理）讀了哪些檔案：開場自動載入的規範檔、Read 工具的次數與涵蓋行數（完整／部分）、Bash／PowerShell 從指令文字推測的讀檔、Grep／Glob 次數。 |
@@ -46,7 +46,7 @@ ctx ███▍░░░░░░ 34% /400k · $3.42 │ session 5：執行中 
 1:○ 甲專案  2:● 乙專案  3:○ 丙專案  4:● 丁專案  5:● 戊專案
 ```
 
-用量顏色：低於 50% 綠、50～80% 黃、超過 80% 紅（面板相同）。第 1 行最後在有 agy 額度時多一段，例如 `│ agy 5h ████▍░░░░░ 44%  7d ██▌░░░░░░░ 25%`（格式是 `agy <視窗> <進度條> <比例>%`，放不下時和其他用量一樣先拿掉重置倒數、再縮短進度條）；查不到 agy 額度時整段不出現。指令最後可加旗標：`--list` 多顯示一行「編號:狀態點 名稱」的 session 清單（目前這個 session 加粗，放不下的收成 `+N`，搭配 `/go 編號` 快速切換）；`--hide-usage` 不顯示用量那一行，適合已經用 VS Code 擴充在狀態列右側看用量的人。
+用量顏色：低於 50% 綠、50～80% 黃、超過 80% 紅（面板相同）。第 1 行最後在有 agy 額度時，每一組多一段，依 agy 給的順序，例如 `│ agy Gemini 5h ████▍░░░░░ 44%  7d ██▌░░░░░░░ 25% │ agy Claude and GPT 5h ░░░░░░░░░░ 0%  7d ░░░░░░░░░░ 0%`（格式是 `agy <組名> <視窗> <進度條> <比例>%`，組名是群組名稱去掉結尾的 `Models`；沒有重置時間的視窗只畫比例、不寫倒數；放不下時和其他用量一樣先拿掉重置倒數、再縮短進度條，縮到最短仍放不下就維持最短的寫法，每一組都保留）；查不到 agy 額度時整段不出現。指令最後可加旗標：`--list` 多顯示一行「編號:狀態點 名稱」的 session 清單（目前這個 session 加粗，放不下的收成 `+N`，搭配 `/go 編號` 快速切換）；`--hide-usage` 不顯示用量那一行，適合已經用 VS Code 擴充在狀態列右側看用量的人。
 
 ### 判斷規則
 
@@ -61,7 +61,7 @@ ctx ███▍░░░░░░ 34% /400k · $3.42 │ session 5：執行中 
 - **工作流程的代理**：官方的子代理清單不含工作流程派出的代理，所以直接讀 session 資料夾底下各代理的描述檔與對話紀錄；最後一列是結束回合的結果就算完成。
 - **Codex 的對應**：Codex 紀錄檔沒有程序編號，改用「codex.exe 啟動時間與 rollout 檔名時間相差 15 秒內」對應；用 `codex resume` 接續的舊 session 可能對應不到。
 - **agy 的對應**：agy 的命令列沒有對話 id，改用 agy 自己的日誌：每個 agy 程序寫一份 `log/cli-<啟動時間>.log`，開頭記著程序編號，建立或接續對話時記著對話 id。以「檔名時間與 agy.exe 啟動時間相差 15 秒內、日誌裡的程序編號相同」找到日誌，取最後一個對話 id；再看那個對話的鎖檔（`presence/<id>.lock`）是否被鎖住來核對，沒被鎖住就不採用。日誌對不到的程序只剩一個、沒人認領的被鎖對話也只剩一個時，用排除法配對；其他情況顯示「未對應」。檢查鎖檔只開檔讀 1 個位元組後立刻關閉，自己不上鎖，不影響 agy 取得或釋放鎖。
-- **agy 額度**：背景最多每 5 分鐘執行一次官方 `agy usage --json`（本機指令，不呼叫模型、不開對話），解析各群組的 5 小時與每週額度，已用比例＝1−剩餘比例（`remaining_fraction`），寫進用量快取的 `agy` 欄位。狀態列、`/session-board` 與 VS Code 狀態列顯示名稱含 Gemini 的那一組（沒有就顯示第一組）的 5 小時與 7 天；其他群組只存在快取裡，不顯示。重置時間已過的視窗顯示「已重置」，要等下一次查詢。找不到 `agy`、執行逾時（45 秒）、結束碼不是 0、輸出解析不了、沒登入時不寫入任何額度數字，也不影響 Claude、Codex 的用量；最近一次成功查詢超過 30 分鐘（例如一直查不到）就整段不顯示。這個查詢與 Claude 的 `/usage` 背景查詢各用自己的鎖檔與時間戳，互不阻擋。
+- **agy 額度**：背景最多每 5 分鐘執行一次官方 `agy usage --json`（本機指令，不呼叫模型、不開對話），解析各群組的 5 小時與每週額度，已用比例＝1−剩餘比例（`remaining_fraction`），寫進用量快取的 `agy` 欄位。狀態列、`/session-board` 與 VS Code（狀態列、滑鼠說明、側欄）依 agy 給的順序顯示每一組的 5 小時與 7 天，每組前面標組名（群組名稱去掉結尾的 ` Models`，例如 `Gemini`、`Claude and GPT`）；沒有重置時間的視窗（例如沒用過的群組）只顯示比例，不顯示重置時間。VS Code 的狀態列位置有限，每組最多顯示前兩個視窗、最多三組，放不下的在滑鼠說明與側欄看得到。快取的 `windows` 欄位只為舊的讀取端保留（Gemini 那一組，沒有就第一組），畫面讀 `groups`。重置時間已過的視窗顯示「已重置」，要等下一次查詢。找不到 `agy`、執行逾時（45 秒）、結束碼不是 0、輸出解析不了、沒登入時不寫入任何額度數字，也不影響 Claude、Codex 的用量；最近一次成功查詢超過 30 分鐘（例如一直查不到）就整段不顯示。這個查詢與 Claude 的 `/usage` 背景查詢各用自己的鎖檔與時間戳，互不阻擋。
 - **編號**：依 session 啟動時間固定編號，與狀態無關；`/go`、狀態列、各面板是同一套。
 - **不列入總覽的 session**：不在終端機裡的（例如 VS Code 的 Claude 面板在背景開的），點了也切不過去。
 - **切換 Windows Terminal 分頁**：依分頁名稱對應 session 標題；分頁被改過名時用排除法或啟動順序推定（會註明），推定不出唯一一個就不切。只認 Windows Terminal；Windows 不允許背景程式搶前景，視窗不一定能自動帶到最前面。

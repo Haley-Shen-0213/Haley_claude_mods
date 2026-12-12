@@ -247,9 +247,36 @@ def _codex_window(w, now_ts):
             "windowMinutes": w.get("window_minutes")}
 
 
+def agy_group_label(name):
+    """群組名稱換成畫面上的標籤：去掉結尾的「 Models」「 models」（Gemini Models → Gemini、Claude and GPT models → Claude and GPT）；
+    去完是空的、或本來就沒有名稱就照原樣。VS Code 擴充（lib.js）與 mod 面板（register.tsx）各有一份同樣的規則，改這裡要一起改。"""
+    name = str(name or "").strip()
+    for suffix in (" Models", " models"):
+        if name.endswith(suffix) and name[:-len(suffix)].strip():
+            return name[:-len(suffix)].strip()
+    return name
+
+
+def agy_groups(agy):
+    """快照的 agy 欄位換成畫面要逐組顯示的清單 [(組名標籤, 視窗清單)]：依 groups 的順序，沒有視窗的群組略過。
+    沒有 groups 的舊資料退回 windows，當作一組沒有名稱的群組（畫面與以前相同）。"""
+    if not isinstance(agy, dict):
+        return []
+    groups = agy.get("groups")
+    if not isinstance(groups, list) or not groups:
+        groups = [{"name": "", "windows": agy.get("windows")}]
+    out = []
+    for g in groups:
+        windows = g.get("windows") if isinstance(g, dict) else None
+        if isinstance(windows, list) and windows:
+            out.append((agy_group_label(g.get("name")), windows))
+    return out
+
+
 def agy_snapshot(cur, now_ts):
     """快取裡的 agy 額度換成給畫面用的樣子；沒有、或最近一次成功查詢已超過 AGY_STALE（之後一直查不到：沒登入、agy 不見了）就回傳 None，不顯示。
-    windows 是畫面顯示的那一組（名稱含 gemini 的群組，沒有就取第一組）依視窗長短排好；groups 是全部群組。
+    groups 是全部群組（保持 agy 給的順序，每組的視窗依長短排好），畫面逐組顯示；
+    windows 只為舊的讀取端保留（Gemini 那組：名稱含 gemini 的群組，沒有就取第一組），新的讀取端請讀 groups。
     重置時間已過的視窗用量未知（要等下一次查詢），used 回傳 None；沒有重置時間的視窗照常顯示用量。"""
     if not isinstance(cur, dict) or not cur.get("groups"):
         return None

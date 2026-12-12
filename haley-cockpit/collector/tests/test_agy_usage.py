@@ -1,7 +1,8 @@
 # 路徑： collector\tests\test_agy_usage.py
 # agy（Antigravity CLI）帳號額度的單元測試：用固定的 JSON 樣本（名稱與數字都是虛構的，結構照 `agy usage --json` 的樣子）測
 # 解析（已用比例＝1−remaining_fraction）、到期判斷、失敗時不寫入、背景查詢的鎖與時間戳不和 Claude 的互相阻擋、
-# 快照（顯示哪一組、重置後用量未知、太久沒成功查詢就不顯示）與狀態列的 agy 段落。
+# 快照（每一組都帶出、舊的 windows 欄位保留、重置後用量未知、太久沒成功查詢就不顯示）、組名標籤（去掉結尾的 Models）
+# 與狀態列逐組顯示的 agy 段落（兩組、一組、零組、某組沒有重置時間、窄視窗）。
 # 用法：python -X utf8 -B -m unittest discover -s collector/tests -v（在 haley-cockpit 資料夾下執行）
 import atexit
 import json
@@ -308,7 +309,7 @@ class Snapshot(Base):
         usage.record_agy(agy_usage.parse_usage_json(text_of(doc or sample(at))), at)
 
     def test_primary_group_is_gemini_and_all_groups_kept(self):
-        """畫面顯示 Gemini 那一組；全部群組也帶在快照裡。沒有 Gemini 群組時顯示第一組。"""
+        """windows 欄位為舊的讀取端保留：仍是 Gemini 那一組（沒有 Gemini 群組時是第一組）；全部群組依 agy 給的順序帶在 groups 裡。"""
         self._record()
         snap = usage.snapshot(NOW + 60)["agy"]
         self.assertEqual([w["id"] for w in snap["windows"]], ["gemini-5h", "gemini-weekly"])
@@ -317,7 +318,9 @@ class Snapshot(Base):
         doc = sample()
         doc["command"]["data"]["groups"].reverse()
         self._record(doc)
-        self.assertEqual(usage.snapshot(NOW + 60)["agy"]["windows"][0]["id"], "gemini-5h", "群組順序變了也選 Gemini")
+        snap = usage.snapshot(NOW + 60)["agy"]
+        self.assertEqual(snap["windows"][0]["id"], "gemini-5h", "群組順序變了也選 Gemini")
+        self.assertEqual([g["name"] for g in snap["groups"]], ["Other Models", "Gemini Models"], "groups 保持 agy 給的順序")
         doc["command"]["data"]["groups"][1]["name"] = "Example Models"
         self._record(doc)
         self.assertEqual(usage.snapshot(NOW + 60)["agy"]["windows"][0]["id"], "other-5h", "沒有 Gemini 群組取第一組")
@@ -355,6 +358,31 @@ class Snapshot(Base):
         self.assertIsNone(usage.snapshot(NOW + usage.AGY_STALE + 1)["agy"])
 
 
+class Groups(Base):
+    def test_label_drops_trailing_models(self):
+        """組名去掉結尾的「 Models」「 models」；沒有這個結尾、去完會變空、沒有名稱時照原樣。"""
+        for name, want in (("Gemini Models", "Gemini"), ("Claude and GPT models", "Claude and GPT"), ("Gemini", "Gemini"),
+                           ("Models", "Models"), (" Models", "Models"), ("Gemini Modelsx", "Gemini Modelsx"),
+                           ("Gemini  Models", "Gemini"), ("Models Models", "Models"), ("", ""), (None, "")):
+            self.assertEqual(usage.agy_group_label(name), want, repr(name))
+
+    def test_groups_for_display_keep_order_and_skip_unusable(self):
+        """逐組顯示的清單：依 groups 的順序、帶標籤；沒有視窗或壞掉的群組略過。"""
+        snap = {"seenAt": NOW, "windows": [], "groups": [
+            {"name": "Gemini Models", "windows": [{"id": "a"}]}, {"name": "Claude and GPT models", "windows": [{"id": "b"}]},
+            {"name": "空的", "windows": []}, "壞的", {"name": "壞視窗", "windows": "壞的"}, None]}
+        got = [(label, [w["id"] for w in windows]) for label, windows in usage.agy_groups(snap)]
+        self.assertEqual(got, [("Gemini", ["a"]), ("Claude and GPT", ["b"])])
+
+    def test_groups_for_display_fall_back_to_windows_and_handle_nothing(self):
+        """沒有 groups 的舊資料退回 windows、當作一組沒有名稱的群組；沒有任何可顯示的就是空清單。"""
+        old = {"seenAt": NOW, "windows": [{"id": "a"}]}
+        self.assertEqual([(label, [w["id"] for w in ws]) for label, ws in usage.agy_groups(old)], [("", ["a"])])
+        self.assertEqual(len(usage.agy_groups({**old, "groups": []})), 1)
+        for nothing in (None, {}, [], "壞的", {"seenAt": NOW, "windows": [], "groups": []}, {"groups": [{"name": "x", "windows": []}]}):
+            self.assertEqual(usage.agy_groups(nothing), [], repr(nothing))
+
+
 class BoardAndCli(Base):
     def test_board_collect_triggers_both_background_refreshes_only_when_asked(self):
         """總覽要求刷新用量時，Claude 與 agy 的背景查詢各觸發一次；沒要求時都不觸發；快照帶出 agy 額度。"""
@@ -388,32 +416,89 @@ class BoardAndCli(Base):
 
 
 class StatusLine(Base):
-    def _snap(self, now=NOW):
-        usage.record_agy(agy_usage.parse_usage_json(text_of(sample(now))), now)
+    def _snap(self, now=NOW, doc=None):
+        usage.record_agy(agy_usage.parse_usage_json(text_of(doc or sample(now))), now)
         snap = usage.snapshot(now + 1)
         snap["claude"] = {"five_hour": {"used": 11.0, "resetsAt": now + 7000}, "seven_day": {"used": 45.0, "resetsAt": now + 400000},
                           "models": [{"label": "Fable", "used": 36.0, "resetsAt": now + 400000}]}
         snap["codex"] = {"primary": {"used": 35.0, "resetsAt": now + 500000, "windowMinutes": 10080}, "secondary": None}
         return snap
 
+    def _plain(self, snap, cols, now=NOW):
+        return statusline._ANSI.sub("", statusline.line_usage(snap, now, cols))
+
     def test_agy_segment_format(self):
-        """格式 agy <視窗> <進度條> <比例>%；5 小時在前、7 天在後；Gemini 以外的群組不在第 1 行。"""
+        """每一組各一段、依 groups 的順序：agy <組名> <視窗> <進度條> <比例>%；組名去掉結尾的 Models；5 小時在前、7 天在後。"""
+        plain = self._plain(self._snap(), 300)
+        self.assertRegex(plain, r"agy Gemini 5h \S+ 50% 2時00分後重置  7d \S+ 25% 5天0時後重置 │ agy Other 5h \S+ 0%  7d \S+ 0%$")
+        self.assertLess(plain.index("Codex"), plain.index("agy Gemini"))
+        self.assertLess(plain.index("agy Gemini"), plain.index("agy Other"))
+
+    def test_groups_follow_agys_order_and_names_are_shortened(self):
+        """群組順序換了，畫面跟著換；「 Models」「 models」結尾都去掉，沒有這個結尾的名稱照原樣。"""
         snap = self._snap()
-        plain = statusline._ANSI.sub("", statusline.line_usage(snap, NOW, 300))
-        self.assertRegex(plain, r"agy 5h \S+ 50% 2時00分後重置  7d \S+ 25% 5天0時後重置")
+        first, second = snap["agy"]["groups"]
+        snap["agy"] = {**snap["agy"], "groups": [{**second, "name": "Claude and GPT models"}, {**first, "name": "Plain"}]}
+        plain = self._plain(snap, 300)
+        self.assertRegex(plain, r"agy Claude and GPT 5h \S+ 0%  7d \S+ 0% │ agy Plain 5h \S+ 50% 2時00分後重置  7d \S+ 25% 5天0時後重置$")
+        self.assertNotIn("Models", plain)
+        self.assertNotIn("models", plain)
+
+    def test_single_group_differs_only_by_the_group_name(self):
+        """只有一組：除了多一個組名，和以前相同；150 欄放得下（以前就放得下）。"""
+        snap = self._snap()
+        first = snap["agy"]["groups"][0]
+        snap["agy"] = {"seenAt": snap["agy"]["seenAt"], "windows": first["windows"], "groups": [first]}
+        plain = self._plain(snap, 300)
+        self.assertEqual(plain.count("agy "), 1)
         self.assertNotIn("Other", plain)
-        self.assertLess(plain.index("Codex"), plain.index("agy"))
+        self.assertRegex(plain.replace("agy Gemini ", "agy "), r"agy 5h \S+ 50% 2時00分後重置  7d \S+ 25% 5天0時後重置$")
+        self.assertLessEqual(statusline.visible_width(statusline.line_usage(snap, NOW, 150)), 150)
+
+    def test_window_without_reset_time_shows_ratio_only(self):
+        """沒有重置時間的視窗（沒用過的群組，或群組裡的某一個視窗）：照樣畫比例，不寫重置倒數、也不寫已重置，不報錯。"""
+        doc = sample()
+        del doc["command"]["data"]["groups"][0]["buckets"][0]["reset_time"]  # Gemini 的每週視窗
+        plain = self._plain(self._snap(doc=doc), 300)
+        gemini = plain.split("agy Gemini ")[1].split(" │ ")[0]
+        self.assertRegex(gemini, r"^5h \S+ 50% 2時00分後重置  7d \S+ 25%$")
+        self.assertRegex(plain.split("agy Other ")[1], r"^5h \S+ 0%  7d \S+ 0%$")
+        self.assertNotIn("已重置", plain)
 
     def test_fits_widths_and_shrinks_like_other_usage(self):
-        """窄時依現有規則縮短（先去倒數、再縮進度條），加上 agy 之後各寬度仍放得下。"""
+        """窄時依現有規則縮短（先去倒數、再縮進度條）：放得下的寬度不會超出，越窄越短；每一組都還在。
+        兩組都顯示之後最窄的版本比以前寬（見下一個測試），所以這裡的最小寬度取最窄版本的實測寬度。"""
         snap = self._snap()
-        for cols in (260, 220, 180, 150):
+        narrowest = statusline.visible_width(statusline._usage_variant(snap, NOW + 1, 4, False))
+        widths = []
+        for cols in (300, 260, 220, 180, narrowest):
             text = statusline.line_usage(snap, NOW + 1, cols)
             self.assertLessEqual(statusline.visible_width(text), cols, cols)
-            self.assertIn("agy 5h", text)
-        long_ = statusline.visible_width(statusline.line_usage(snap, NOW + 1, 260))
-        short = statusline.visible_width(statusline.line_usage(snap, NOW + 1, 150))
-        self.assertLess(short, long_)
+            self.assertIn("agy Gemini 5h", text)
+            self.assertIn("agy Other 5h", text)
+            widths.append(statusline.visible_width(text))
+        self.assertEqual(widths, sorted(widths, reverse=True))
+        self.assertLess(widths[-1], widths[0])
+
+    def test_narrow_window_keeps_every_group_and_drops_agy_countdowns(self):
+        """88 欄：全部縮完（進度條 4 格、次要視窗不寫倒數）仍放不下，維持最窄的版本、每一組都在、不報錯，和以前放不下時的做法一樣。"""
+        snap = self._snap()
+        text = statusline.line_usage(snap, NOW + 1, 88)
+        self.assertEqual(text, statusline._usage_variant(snap, NOW + 1, 4, False))
+        plain = statusline._ANSI.sub("", text)
+        agy = plain[plain.index("agy Gemini"):]
+        self.assertIn("agy Other 5h", agy)
+        self.assertNotIn("後重置", agy)
+
+    def test_no_group_means_no_segment(self):
+        """沒有任何可顯示的群組（沒有、空的、壞的）：整段不出現，其餘用量照舊。"""
+        snap = self._snap()
+        for empty in (None, {}, {"seenAt": NOW, "windows": [], "groups": []}, {"seenAt": NOW, "groups": [{"name": "x", "windows": []}]}):
+            snap["agy"] = empty
+            plain = self._plain(snap, 300)
+            self.assertNotIn("agy", plain, repr(empty))
+            self.assertIn("Fable 7d", plain)
+            self.assertIn("Codex 7d", plain)
 
     def test_no_agy_means_no_segment(self):
         """沒有 agy 額度（沒裝、沒登入、太久沒查到）時整段不出現，其餘用量照舊。"""
@@ -434,8 +519,9 @@ class StatusLine(Base):
         usage.record_agy(agy_usage.parse_usage_json(text_of(doc)), NOW)
         snap = usage.snapshot(NOW + 700)
         plain = statusline._ANSI.sub("", statusline.line_usage(snap, NOW + 700, 220))
-        self.assertIn("agy 5h 已重置", plain)
+        self.assertIn("agy Gemini 5h 已重置", plain)
         self.assertRegex(plain, r"monthly \S+ 25%")
+        self.assertRegex(plain, r"agy Other 5h \S+ 0%  7d \S+ 0%$", "其他群組不受影響")
 
 
 if __name__ == "__main__":
