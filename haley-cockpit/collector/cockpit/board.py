@@ -4,7 +4,7 @@ import glob
 import os
 import time
 
-from . import agy_sessions, claude_sessions, codex_sessions, common, usage, usage_fetch
+from . import agy_sessions, agy_usage, claude_sessions, codex_sessions, common, usage, usage_fetch
 from .winproc import Processes
 
 CODEX_SCAN_EVERY = 60  # 秒：翻 rollout 找 Codex 額度的最短間隔（讀 6 個檔尾，各最多 256 KB）
@@ -93,6 +93,7 @@ def collect(detail=False, stall_override=None, with_sparks=False, refresh_usage=
     now_ts = common.now()
     if refresh_usage:
         usage_fetch.maybe_spawn(now_ts)  # 模型專屬額度太舊時，在背景重抓；這一輪先用現有快取
+        agy_usage.maybe_spawn(now_ts)  # agy 額度同理；與上一行各用自己的鎖與時間戳，互不阻擋
     stall_min = common.stall_minutes(stall_override)
     stall_s = stall_min * 60
     procs = Processes()

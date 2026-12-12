@@ -6,9 +6,14 @@ export type CockpitWindow = { used: number | null; resetsAt: number | null; wind
 /** 模型專屬的每週額度（例如 Fable），來自官方 /usage 的背景查詢 */
 export type CockpitModelLimit = { label: string; used: number | null; resetsAt: number | null; seenAt: number | null }
 
+/** agy（Antigravity CLI）帳號額度的一個視窗，來自官方 `agy usage --json` 的背景查詢；window 是 agy 給的原文（5h、weekly），windowMinutes 認不得時是 null */
+export type CockpitAgyWindow = CockpitWindow & { id: string; window: string }
+
 export type CockpitUsage = {
   claude: { five_hour?: CockpitWindow; seven_day?: CockpitWindow; models?: CockpitModelLimit[] }
   codex: { primary: CockpitWindow | null; secondary: CockpitWindow | null; plan?: string | null; ts?: number | null } | null
+  /** windows 是畫面顯示的那一組（Gemini 群組，沒有就第一組）、groups 是全部群組；沒裝 agy、沒登入或太久沒查到時是 null 或沒有這個欄位 */
+  agy?: { seenAt: number; windows: CockpitAgyWindow[]; groups: { name: string; windows: CockpitAgyWindow[] }[] } | null
 }
 
 export type CockpitPlan = { done: number; total: number; current: string | null; startedAt: number | null; eta: number | null }

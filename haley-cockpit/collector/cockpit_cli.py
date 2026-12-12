@@ -6,7 +6,7 @@ import json
 import os
 import sys
 
-from cockpit import board, claude_sessions, common, skills, updater, usage, usage_fetch, workflows
+from cockpit import agy_usage, board, claude_sessions, common, skills, updater, usage, usage_fetch, workflows
 from cockpit.winproc import Processes
 
 
@@ -93,6 +93,7 @@ def main():
     t = sub.add_parser("turns", help="回合時間軸")
     t.add_argument("--session", action="append", required=True)
     sub.add_parser("usage-refresh", help="背景重抓各模型的額度（執行官方 /usage 並解析；一般由總覽自動觸發）")
+    sub.add_parser("agy-usage-refresh", help="背景重抓 agy 的額度（執行官方 agy usage --json 並解析；一般由總覽自動觸發）")
     su = sub.add_parser("startup", help="mod 載入時：改寫狀態列啟動程式；市集安裝且加 --check 時查新版")
     su.add_argument("--root", required=True, help="目前載入的外掛根目錄（$.plugin.root）")
     su.add_argument("--check", action="store_true")
@@ -108,6 +109,9 @@ def main():
     args = ap.parse_args()
     if args.cmd == "usage-refresh":
         usage_fetch.run_refresh()
+        return
+    if args.cmd == "agy-usage-refresh":
+        agy_usage.run_refresh()
         return
     if args.cmd == "startup":
         result = updater.startup(args.root, args.check)

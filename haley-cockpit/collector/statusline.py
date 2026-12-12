@@ -1,5 +1,5 @@
 # 路徑： collector\statusline.py
-# Claude Code 狀態列（使用者層 statusLine 呼叫）：第 1 行 Claude 5 小時／7 天、模型專屬額度（例如 Fable）與 Codex 額度；
+# Claude Code 狀態列（使用者層 statusLine 呼叫）：第 1 行 Claude 5 小時／7 天、模型專屬額度（例如 Fable）、Codex 額度與 agy 額度；
 # 第 2 行本 session 的 context、花費與全部 session 的狀態計數；加 --list 多一行「編號 狀態點 名稱」的 session 清單。
 # 用法：settings.json 的 statusLine.command 設為 python -X utf8 -B <外掛資料夾>/collector/statusline.py [--hide-usage] [--list]
 # （Windows 經 Git Bash 執行，路徑用正斜線；-B 不產生 __pycache__）。
@@ -71,6 +71,11 @@ def window_label(minutes):
     return f"{minutes / 60:g}h" if minutes else "?"
 
 
+def agy_window_label(w):
+    """agy 視窗的標籤：認得的視窗長度（5h、7d）用和 Codex 相同的寫法，認不得的寫法照原文。"""
+    return window_label(w.get("windowMinutes")) if w.get("windowMinutes") else (w.get("window") or "?")
+
+
 def gauge(label, used, resets_at, now_ts, width, countdown=True):
     if used is None:
         return f"{label} {DIM}已重置{RESET}"
@@ -103,6 +108,11 @@ def _usage_variant(snap, now_ts, width, countdown_all):
                                 countdown=countdown_all))
         if gs:
             parts.append("Codex " + "  ".join(gs))
+    # agy 的額度：格式 agy <視窗> <進度條> <比例>%；查不到（沒裝、沒登入、太久沒成功查詢）時 snapshot 沒有 agy，整段不出現
+    agy = snap.get("agy")
+    if agy and agy.get("windows"):
+        parts.append("agy " + "  ".join(gauge(agy_window_label(w), w.get("used"), w.get("resetsAt"), now_ts, width,
+                                              countdown=countdown_all) for w in agy["windows"]))
     return f" {DIM}│{RESET} ".join(parts)
 
 

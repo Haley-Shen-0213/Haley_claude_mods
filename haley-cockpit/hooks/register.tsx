@@ -575,6 +575,7 @@ export const register: Register = (on, options) => {
         {(claude.models ?? []).map(m => usageRow(`u-m-${m.label}`, `${m.label} 7 天`, { used: m.used, resetsAt: m.resetsAt }))}
         {codex ? usageRow('u-x1', `Codex ${windowLabel(codex.primary?.windowMinutes)}`, codex.primary, sp?.x1, '') : null}
         {codex?.secondary ? usageRow('u-x2', `Codex ${windowLabel(codex.secondary.windowMinutes)}`, codex.secondary) : null}
+        {(b.usage.agy?.windows ?? []).map(w => usageRow(`u-agy-${w.id}`, `agy ${w.windowMinutes ? windowLabel(w.windowMinutes) : w.window}`, w))}
         {!claude.five_hour && !claude.seven_day ? <Text dimColor>Claude 用量要等任一個 session 收到 API 回應後才有數字</Text> : null}
         <Text> </Text>
         <Box>

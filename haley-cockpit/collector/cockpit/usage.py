@@ -1,5 +1,5 @@
 # 路徑： collector\cockpit\usage.py
-# 帳號用量：Claude 的 5 小時／7 天由各 session 的狀態列寫進共用快取，Codex 取最新一次 rollout 額度回報；另存歷史樣本給 mod 畫走勢。
+# 帳號用量：Claude 的 5 小時／7 天由各 session 的狀態列寫進共用快取，Codex 取最新一次 rollout 額度回報，agy 的額度由背景查詢（agy_usage.py）寫進 agy 欄位；另存歷史樣本給 mod 畫走勢。
 import json
 import os
 import re
@@ -12,6 +12,7 @@ CLAUDE_WINDOWS = ("five_hour", "seven_day")
 SAMPLE_EVERY = 120          # 秒：歷史樣本最密兩分鐘一筆
 HISTORY_KEEP = 8 * 86400    # 秒：保留 8 天（7 天視窗再多一天）
 HISTORY_MAX_BYTES = 2 * 1024 * 1024
+AGY_STALE = 30 * 60         # 秒：agy 額度最近一次成功查詢超過這麼久就不顯示（背景每 5 分鐘查一次，連續六次沒成功）
 
 
 OFFICIAL = "official"        # 官方 /usage：伺服器當下的數字，一律視為新回應
@@ -116,6 +117,24 @@ def mark_usage_try(now_ts):
     common.write_json_atomic(USAGE_PATH, store)
 
 
+def record_agy(parsed, now_ts):
+    """agy 額度的解析結果（見 agy_usage.py）寫進快取的 agy 欄位。只在查詢成功時呼叫；失敗時舊的內容原樣留著，不被覆寫。"""
+    store = common.read_json(USAGE_PATH, {}) or {}
+    cur = store.get("agy") or {}
+    cur.update({"seenAt": now_ts, "groups": parsed.get("groups") or []})
+    store["agy"] = cur
+    common.write_json_atomic(USAGE_PATH, store)
+
+
+def mark_agy_try(now_ts):
+    """記下最近一次嘗試查 agy 額度的時間：失敗時也要等一個間隔才重試；與 Claude 的 tryAt 各記各的。"""
+    store = common.read_json(USAGE_PATH, {}) or {}
+    cur = store.get("agy") or {}
+    cur["tryAt"] = now_ts
+    store["agy"] = cur
+    common.write_json_atomic(USAGE_PATH, store)
+
+
 def record_codex(found):
     """found：(事件時間, rate_limits)；比快取裡的新才寫。"""
     if not found:
@@ -147,10 +166,33 @@ def _codex_window(w, now_ts):
             "windowMinutes": w.get("window_minutes")}
 
 
+def agy_snapshot(cur, now_ts):
+    """快取裡的 agy 額度換成給畫面用的樣子；沒有、或最近一次成功查詢已超過 AGY_STALE（之後一直查不到：沒登入、agy 不見了）就回傳 None，不顯示。
+    windows 是畫面顯示的那一組（名稱含 gemini 的群組，沒有就取第一組）依視窗長短排好；groups 是全部群組。
+    重置時間已過的視窗用量未知（要等下一次查詢），used 回傳 None；沒有重置時間的視窗照常顯示用量。"""
+    if not isinstance(cur, dict) or not cur.get("groups"):
+        return None
+    seen = cur.get("seenAt") or 0
+    if now_ts - seen > AGY_STALE:
+        return None
+    groups = []
+    for g in cur["groups"]:
+        windows = []
+        for w in g.get("windows") or []:
+            reset = w.get("resetsAt")
+            windows.append({**w, "used": None if reset and reset < now_ts else w.get("used")})
+        if windows:
+            groups.append({"name": g.get("name") or "", "windows": windows})
+    if not groups:
+        return None
+    primary = next((g for g in groups if "gemini" in g["name"].lower()), groups[0])
+    return {"seenAt": seen, "windows": primary["windows"], "groups": groups}
+
+
 def snapshot(now_ts):
     """目前的帳號用量。重置時間已過的視窗用量未知（下一次 API 回應才知道），used 回傳 None。"""
     store = common.read_json(USAGE_PATH, {}) or {}
-    out = {"claude": {}, "codex": None}
+    out = {"claude": {}, "codex": None, "agy": agy_snapshot(store.get("agy"), now_ts)}
     for kind in CLAUDE_WINDOWS:
         w = (store.get("claude") or {}).get(kind)
         if w:

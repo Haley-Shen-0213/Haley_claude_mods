@@ -74,7 +74,21 @@ function windowLabel(minutes) {
   return minutes ? `${Math.round(minutes / 60)} 小時` : '視窗'
 }
 
-/** 狀態列的三個用量項目（各自依用量變色）；沒有資料的視窗不出現。 */
+/** agy 視窗的短標籤（5h、7d）；視窗長度認不得時照 agy 給的原文。 */
+function agyShortLabel(w) {
+  const m = w && w.windowMinutes
+  if (m === 300) return '5h'
+  if (m === 10080) return '7d'
+  if (m) return `${Number((m / 60).toFixed(1))}h`
+  return (w && w.window) || '?'
+}
+
+/** 面板與說明裡的 agy 視窗標籤（和 Codex 同一套：5 小時、7 天）；認不得時照原文。 */
+function agyLongLabel(w) {
+  return w && w.windowMinutes ? windowLabel(w.windowMinutes) : (w && w.window) || '視窗'
+}
+
+/** 狀態列的用量項目（各自依用量變色）；沒有資料的視窗不出現。 */
 function usageItems(usage, now) {
   const items = []
   const add = (id, label, w) => {
@@ -92,6 +106,8 @@ function usageItems(usage, now) {
   ;(claude.models || []).slice(0, 2).forEach((m, i) => add(`m${i}`, `${m.label} 7d`, m))
   const codex = usage && usage.codex
   if (codex && codex.primary) add('x1', `Codex ${codex.primary.windowMinutes === 10080 ? '7d' : codex.primary.windowMinutes === 300 ? '5h' : ''}`.trim(), codex.primary)
+  // agy 額度（背景執行官方 agy usage 取得）：狀態列位置有限，最多顯示兩個視窗；第一個帶「agy」前綴，第二個沿用 Claude 的寫法省略
+  ;((usage && usage.agy && usage.agy.windows) || []).slice(0, 2).forEach((w, i) => add(`a${i + 1}`, i === 0 ? `agy ${agyShortLabel(w)}` : agyShortLabel(w), w))
   for (const it of items) {
     it.reset = it.resetsAt && it.resetsAt > now ? `${clock(it.resetsAt)}（${span(it.resetsAt - now)}後）重置` : ''
   }
@@ -114,7 +130,8 @@ function usageTooltip(usage, now, loadedAt) {
   const codex = usage && usage.codex
   if (codex && codex.primary) line(`Codex ${windowLabel(codex.primary.windowMinutes)}`, codex.primary)
   if (codex && codex.secondary) line(`Codex ${windowLabel(codex.secondary.windowMinutes)}`, codex.secondary)
-  const head = '**帳號用量**\n\n| 視窗 | 已用 | 重置 |\n|---|---|---|\n'
+  for (const w of (usage && usage.agy && usage.agy.windows) || []) line(`agy ${agyLongLabel(w)}`, w)
+  const head ='**帳號用量**\n\n| 視窗 | 已用 | 重置 |\n|---|---|---|\n'
   const foot = `\n\n各 session 最近一次收到回應時的數字，可能落後官方 /usage。${loadedAt ? `資料時間 ${clock(loadedAt)}。` : ''}點一下開啟駕駛艙。`
   return rows.length ? head + rows.join('\n') + foot : '還沒有用量資料：任一個 Claude session 收到回應後才會出現。'
 }
@@ -208,6 +225,7 @@ function renderBoard(data, terminals, activePid) {
     gauge(`Codex ${windowLabel(usage.codex.primary && usage.codex.primary.windowMinutes)}`, usage.codex.primary)
     if (usage.codex.secondary) gauge(`Codex ${windowLabel(usage.codex.secondary.windowMinutes)}`, usage.codex.secondary)
   }
+  for (const w of (usage.agy && usage.agy.windows) || []) gauge(`agy ${agyLongLabel(w)}`, w)
   if (!claude.five_hour && !claude.seven_day) parts.push('<p class="muted">Claude 用量要等任一個 session 收到回應後才有數字</p>')
   parts.push('</section>')
 

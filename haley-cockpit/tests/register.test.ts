@@ -1,5 +1,5 @@
 // 路徑： tests\register.test.ts
-// haley-cockpit 行為測試（claude plugin test）：總覽面板（進度、Fable 用量、點一列切換、agy 列的標籤）、/go、/cockpit、
+// haley-cockpit 行為測試（claude plugin test）：總覽面板（進度、Fable 用量、agy 額度、點一列切換、agy 列的標籤）、/go、/cockpit、
 // 代理面板的工作流程、讀取紀錄、專案檔案樹、worktree 解析、子代理檢視。
 // 收集器（Python）、切換程式（PowerShell）與檔案系統都用掛鉤假造：測試環境沒有 fs、process，引擎底下沒人回答的呼叫會直接丟錯。
 // $ 上的呼叫在掛鉤裡以 { value } 回答（OpEventResult）。
@@ -328,6 +328,40 @@ test('總覽面板：沒有待辦清單時進度條改用工作流程的完成�
   expect(await ui.find({ type: 'Text', text: /███░░░ 代理 8\/16 ≈26分40秒/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /Fable 7 天/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /37%/ })).toBeDefined()
+  await ui.unmount()
+})
+
+/** agy 帳號額度（背景查官方 agy usage 取得）：畫面顯示的那一組視窗，5 小時在前 */
+const AGY_USAGE = {
+  seenAt: NOW_S - 30,
+  windows: [
+    { id: 'g5', window: '5h', windowMinutes: 300, used: 44, resetsAt: NOW_S + 7200 },
+    { id: 'gw', window: 'weekly', windowMinutes: 10080, used: 85, resetsAt: NOW_S + 86400 * 4 },
+    { id: 'gx', window: 'monthly', windowMinutes: null, used: null, resetsAt: NOW_S - 60 },
+  ],
+}
+
+test('總覽面板：用量區多 agy 額度（5 小時、7 天，認不得的視窗照原文、重置後顯示已重置）；沒有 agy 額度時不出現', async ($, on) => {
+  const calls = newCalls()
+  world(on, calls)
+  await $.command.run(cmd('session-board'))
+  const without = await $.ui.mount({ plugin: 'haley-cockpit', surface: 'terminal', component: 'Pane', requestId: 'session-board', props: paneProps('Session 總覽') })
+  expect(await without.find({ type: 'Text', text: /Codex 7 天/ })).toBeDefined()
+  expect(await without.find({ type: 'Text', text: /agy 5 小時/ })).toBeUndefined()
+  expect(await without.find({ type: 'Text', text: /agy 7 天/ })).toBeUndefined()
+  await without.unmount()
+  calls.board = { ...BOARD, usage: { ...BOARD.usage, agy: AGY_USAGE } }
+  await $.command.run(cmd('session-board'))
+  const ui = await $.ui.mount({ plugin: 'haley-cockpit', surface: 'terminal', component: 'Pane', requestId: 'session-board', props: paneProps('Session 總覽') })
+  expect(await ui.find({ type: 'Text', text: /agy 5 小時/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /44%/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /agy 7 天/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /85%/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /agy monthly/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /已重置，等下一次回應更新/ })).toBeDefined()
+  // 其他用量照舊
+  expect(await ui.find({ type: 'Text', text: /Codex 7 天/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /Fable 7 天/ })).toBeDefined()
   await ui.unmount()
 })
 

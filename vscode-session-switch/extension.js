@@ -1,5 +1,5 @@
 // 路徑： extension.js
-// Haley Cockpit 的 VS Code 端：狀態列右側顯示帳號用量（含 Fable）；右側欄「Claude 駕駛艙」面板每個 session 一條進度條，點一下切到它的終端機
+// Haley Cockpit 的 VS Code 端：狀態列右側顯示帳號用量（含 Fable、agy 額度）；右側欄「Claude 駕駛艙」面板每個 session 一條進度條，點一下切到它的終端機
 // （在 VS Code 裡的切終端機分頁，在 Windows Terminal 裡的呼叫 switch_terminal.ps1 選分頁）；
 // 把本視窗各終端機的名稱回報給收集器（總覽因此能顯示和分頁清單一樣的名稱）；處理 /session-board 與 /go 送來的切換請求。
 'use strict'
@@ -139,7 +139,7 @@ function refreshNow() {
 
 function item(id, priority, name) {
   if (!items[id]) {
-    // 靠右對齊時，優先順序越低越靠右；排在一起，依序是 5h、7d、模型專屬額度（Fable 等）、Codex、session
+    // 靠右對齊時，優先順序越低越靠右；排在一起，依序是 5h、7d、模型專屬額度（Fable 等）、Codex、agy 額度、session
     const it = vscode.window.createStatusBarItem(`haleyCockpit.${id}`, vscode.StatusBarAlignment.Right, priority)
     it.name = name
     it.command = 'haleyCockpit.open'
@@ -154,9 +154,10 @@ function updateStatusBar() {
   const usage = latest ? latest.usage : null
   const tip = new vscode.MarkdownString(lastError && !latest ? `讀取失敗：${lastError}` : lib.usageTooltip(usage, now, loadedAt))
   const list = usage ? lib.usageItems(usage, now) : []
-  const order = { c5: -101, c7: -102, m0: -103, m1: -104, x1: -105 }
+  const order = { c5: -101, c7: -102, m0: -103, m1: -104, x1: -105, a1: -106, a2: -107 }
+  const owner = id => (id === 'x1' ? 'Codex' : id.startsWith('a') ? 'agy' : 'Claude')
   for (const id of Object.keys(order)) {
-    const it = item(id, order[id], `Haley Cockpit：${id === 'x1' ? 'Codex' : 'Claude'} 用量`)
+    const it = item(id, order[id], `Haley Cockpit：${owner(id)} 用量`)
     const u = list.find(x => x.id === id)
     if (!show || !u) {
       it.hide()
@@ -167,7 +168,7 @@ function updateStatusBar() {
     it.tooltip = tip
     it.show()
   }
-  const s = item('sessions', -106, 'Haley Cockpit：session 狀態')
+  const s = item('sessions', -108, 'Haley Cockpit：session 狀態')
   if (!show || !latest) {
     if (show && lastError) {
       s.text = '$(warning) 駕駛艙讀取失敗'
