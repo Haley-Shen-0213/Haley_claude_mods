@@ -1,6 +1,6 @@
 // 路徑： test\lib-test.js
 // lib.js 的單元測試（不需安裝任何套件）：名稱清理、session 與終端機配對與排序、進度條種類（待辦清單／工作流程）、狀態列文字（含 Fable）、
-// 面板 HTML 跳脫、ctx 比例與上限、Windows Terminal 切換的脈絡與結果說明、找收集程式。用法：node test/lib-test.js
+// 面板 HTML 跳脫、ctx 比例與上限、Windows Terminal 切換的脈絡與結果說明、找收集程式、agy 列的顯示。用法：node test/lib-test.js
 'use strict'
 const assert = require('assert')
 const fs = require('fs')
@@ -74,6 +74,36 @@ check('狀態列用量文字與配色，含 Fable', () => {
   assert.ok(tip.includes('| Fable 7 天 | 38% |'))
 })
 
+check('agy 額度：狀態列、滑鼠說明與面板都帶出；沒有 agy 時不出現', () => {
+  const win = (id, window, windowMinutes, used, resetsAt) => ({ id, window, windowMinutes, used, resetsAt })
+  const base = { claude: { five_hour: { used: 7, resetsAt: NOW + 3600 } } }
+  const agy = { seenAt: NOW - 60, windows: [win('g5', '5h', 300, 44, NOW + 7200), win('gw', 'weekly', 10080, 85, NOW + 86400 * 5)] }
+  const items = lib.usageItems({ ...base, agy }, NOW)
+  assert.deepStrictEqual(items.map(i => [i.id, i.level]), [['c5', 'ok'], ['a1', 'ok'], ['a2', 'bad']])
+  assert.strictEqual(items[1].text, 'agy 5h ▰▰▱▱▱ 44%')
+  assert.strictEqual(items[2].text, '7d ▰▰▰▰▱ 85%')
+  assert.ok(items[1].reset.includes('2時00分後'), '重置時間：2 小時後')
+  // 視窗最多顯示兩個；認不得的視窗長度照 agy 給的原文；重置之後用量未知
+  const more = { windows: [win('a', 'monthly', null, 20, NOW + 100), win('b', '5h', 300, 25, NOW + 100), win('c', '3h', 180, 40, NOW + 100)] }
+  assert.deepStrictEqual(lib.usageItems({ agy: more }, NOW).map(i => i.text), ['agy monthly ▰▱▱▱▱ 20%', '5h ▰▱▱▱▱ 25%'])
+  assert.strictEqual(lib.usageItems({ agy: { windows: [win('c', '3h', 180, 40, NOW + 100)] } }, NOW)[0].text, 'agy 3h ▰▰▱▱▱ 40%')
+  const expired = lib.usageItems({ agy: { windows: [win('g5', '5h', 300, null, NOW - 10)] } }, NOW)
+  assert.deepStrictEqual([expired[0].text, expired[0].used], ['agy 5h 已重置', null])
+  const tip = lib.usageTooltip({ ...base, agy }, NOW, NOW)
+  assert.ok(tip.includes('| agy 5 小時 | 44% |'))
+  assert.ok(tip.includes('| agy 7 天 | 85% |'))
+  const html = lib.renderBoard({ now: NOW, stallMinutes: 10, counts: {}, usage: { ...base, agy }, sessions: [] }, [], null)
+  assert.ok(html.includes('agy 5 小時') && html.includes('agy 7 天'), '面板用量區有 agy')
+  assert.ok(html.includes('data-pct="44"') && html.includes('data-pct="85"'))
+  // 沒有 agy（沒裝、沒登入、太久沒查到）：一律不出現，也不影響其他項目
+  for (const none of [undefined, null, { windows: [] }]) {
+    const usage = { ...base, agy: none }
+    assert.deepStrictEqual(lib.usageItems(usage, NOW).map(i => i.id), ['c5'])
+    assert.ok(!lib.usageTooltip(usage, NOW, NOW).includes('agy'))
+    assert.ok(!lib.renderBoard({ now: NOW, stallMinutes: 10, counts: {}, usage, sessions: [] }, [], null).includes('agy'))
+  }
+})
+
 check('面板 HTML：名稱取自終端機、內容跳脫、標出目前的終端機', () => {
   const usage = { claude: { five_hour: { used: 7, resetsAt: NOW + 3600 }, models: [{ label: 'Fable', used: 38, resetsAt: NOW + 86400 }] } }
   const html = lib.renderBoard({ now: NOW, stallMinutes: 10, counts: { running: 2, idle: 2, stalled: 1 }, usage, sessions: rows }, terminals, 100)
@@ -141,6 +171,17 @@ check('找收集程式：設定值、settings.json 的 CLAUDE_CODE_PLUGIN_DIRS',
   } finally {
     fs.rmSync(home, { recursive: true, force: true })
   }
+})
+
+check('agy 的 session：工具名稱寫 agy，狀態與標題照常顯示', () => {
+  assert.deepStrictEqual(['claude', 'codex', 'agy', undefined].map(lib.toolName), ['Claude', 'Codex', 'agy', 'Claude'])
+  const agy = { no: 6, tool: 'agy', pid: 66, pids: [66, 67], state: 'running', title: '審查草稿', project: 'zeta', pendingTools: [], lastActivity: NOW - 4, turn: { seconds: 75 } }
+  const html = lib.renderBoard({ now: NOW, stallMinutes: 10, counts: { running: 1 }, usage: { claude: {} }, sessions: [agy] }, [], null)
+  assert.ok(html.includes('<span class="r-tool">agy</span>'))
+  assert.ok(html.includes('data-key="agy:66"'))
+  assert.ok(html.includes('審查草稿'))
+  assert.ok(html.includes('class="row st-running"'))
+  assert.ok(html.includes('agy · zeta'), '滑鼠停留說明的工具名稱')
 })
 
 console.log(`通過：${passed} 項`)

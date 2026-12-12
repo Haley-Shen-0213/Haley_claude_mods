@@ -1,5 +1,5 @@
 // 路徑： test\run-test.js
-// 用假的 vscode 模組測 extension.js（不需安裝任何套件）：啟用後狀態列顯示用量（含 Fable）、面板列出每個 session 且名稱同終端機分頁、
+// 用假的 vscode 模組測 extension.js（不需安裝任何套件）：啟用後狀態列顯示用量（含 Fable、agy 額度）、面板列出每個 session 且名稱同終端機分頁、
 // 面板點一列切到相符的終端機（開在 Windows Terminal 的改叫切換程式，powershell 用假的）、
 // 處理 /session-board 的切換請求（相符才回寫 ack、太舊的不理）、終端機名稱寫給收集器。用法：node test/run-test.js
 'use strict'
@@ -24,6 +24,13 @@ const BOARD = {
       models: [{ label: 'Fable', used: 37, resetsAt: NOW + 86400 * 2, seenAt: NOW - 60 }],
     },
     codex: { primary: { used: 35, resetsAt: NOW + 86400, windowMinutes: 10080 }, secondary: null },
+    agy: {
+      seenAt: NOW - 30,
+      windows: [
+        { id: 'g5', window: '5h', windowMinutes: 300, used: 44, resetsAt: NOW + 7200 },
+        { id: 'gw', window: 'weekly', windowMinutes: 10080, used: 85, resetsAt: NOW + 86400 * 4 },
+      ],
+    },
   },
   sessions: [
     { no: 1, host: 'vscode', tool: 'claude', pid: 11, pids: [11, 100], state: 'running', title: '中控', project: 'alpha', pendingTools: [], lastActivity: NOW - 3 },
@@ -124,6 +131,13 @@ async function waitFor(fn, ms = 8000) {
     assert.strictEqual(statusItems['haleyCockpit.x1'].text, 'Codex 7d ▰▰▱▱▱ 35%')
     assert.strictEqual(statusItems['haleyCockpit.m0'].text, 'Fable 7d ▰▰▱▱▱ 37%')
     assert.strictEqual(statusItems['haleyCockpit.m0'].color.id, 'charts.green')
+    // agy 額度：兩個視窗各一項，排在 Codex 之後、session 之前
+    assert.strictEqual(statusItems['haleyCockpit.a1'].text, 'agy 5h ▰▰▱▱▱ 44%')
+    assert.strictEqual(statusItems['haleyCockpit.a1'].color.id, 'charts.green')
+    assert.strictEqual(statusItems['haleyCockpit.a2'].text, '7d ▰▰▰▰▱ 85%')
+    assert.strictEqual(statusItems['haleyCockpit.a2'].color.id, 'charts.red')
+    assert.ok(statusItems['haleyCockpit.a1'].visible && statusItems['haleyCockpit.a2'].visible)
+    assert.ok(statusItems['haleyCockpit.a1'].tooltip.value.includes('| agy 5 小時 | 44% |'), '滑鼠說明有 agy')
     assert.ok(statusItems['haleyCockpit.sessions'].text.includes('3 個 session'))
 
     const view = {
@@ -150,6 +164,7 @@ async function waitFor(fn, ms = 8000) {
     await waitFor(() => posted.some(m => m.type === 'render' && m.html.includes('Alpha 中控台')))
     const html = posted[posted.length - 1].html
     assert.ok(html.includes('Beta 審查'), '名稱與終端機分頁相同')
+    assert.ok(html.includes('agy 5 小時') && html.includes('agy 7 天'), '面板用量區有 agy 額度')
     assert.ok(html.indexOf('Alpha 中控台') < html.indexOf('Beta 審查'), '依分頁順序排列')
 
     view.onMessage({ type: 'switch', key: 'codex:22' })
@@ -179,7 +194,7 @@ async function waitFor(fn, ms = 8000) {
     const doc = JSON.parse(fs.readFileSync(path.join(tmp, 'terminals', `terminals-${process.pid}.json`), 'utf8'))
     assert.deepStrictEqual(doc.terminals.map(t => [t.pid, t.name]), [[100, 'Alpha 中控台'], [200, 'Beta 審查']])
     assert.strictEqual(doc.window, '測試視窗')
-    console.log('通過：狀態列（含 Fable）、面板、面板點擊切換（VS Code 與 Windows Terminal）、切換請求、終端機名稱回報')
+    console.log('通過：狀態列（含 Fable、agy 額度）、面板、面板點擊切換（VS Code 與 Windows Terminal）、切換請求、終端機名稱回報')
   } catch (err) {
     failed = true
     console.error('失敗：', err.message)

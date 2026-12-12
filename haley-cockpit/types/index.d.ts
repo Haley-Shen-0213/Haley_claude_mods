@@ -6,9 +6,14 @@ export type CockpitWindow = { used: number | null; resetsAt: number | null; wind
 /** 模型專屬的每週額度（例如 Fable），來自官方 /usage 的背景查詢 */
 export type CockpitModelLimit = { label: string; used: number | null; resetsAt: number | null; seenAt: number | null }
 
+/** agy（Antigravity CLI）帳號額度的一個視窗，來自官方 `agy usage --json` 的背景查詢；window 是 agy 給的原文（5h、weekly），windowMinutes 認不得時是 null */
+export type CockpitAgyWindow = CockpitWindow & { id: string; window: string }
+
 export type CockpitUsage = {
   claude: { five_hour?: CockpitWindow; seven_day?: CockpitWindow; models?: CockpitModelLimit[] }
   codex: { primary: CockpitWindow | null; secondary: CockpitWindow | null; plan?: string | null; ts?: number | null } | null
+  /** windows 是畫面顯示的那一組（Gemini 群組，沒有就第一組）、groups 是全部群組；沒裝 agy、沒登入或太久沒查到時是 null 或沒有這個欄位 */
+  agy?: { seenAt: number; windows: CockpitAgyWindow[]; groups: { name: string; windows: CockpitAgyWindow[] }[] } | null
 }
 
 export type CockpitPlan = { done: number; total: number; current: string | null; startedAt: number | null; eta: number | null }
@@ -17,7 +22,7 @@ export type CockpitPlan = { done: number; total: number; current: string | null;
 export type CockpitWorkflowSummary = { name: string; done: number; total: number; running: number; stalled: number; startedAt: number | null }
 
 export type CockpitSession = {
-  tool: 'claude' | 'codex'
+  tool: 'claude' | 'codex' | 'agy'
   id: string | null
   /** 固定的編號（依 session 啟動時間排）：/go 編號、狀態列清單、各面板用同一套 */
   no: number
@@ -47,7 +52,8 @@ export type CockpitSession = {
   terminal?: string
   terminalIndex?: number | null
   window?: string
-  /** context 使用比例：Claude 取自該 session 紀錄檔最後一次請求，Codex 取自 rollout 的 token 事件（Codex 只有 pct、at） */
+  /** context 使用比例：Claude 取自該 session 紀錄檔最後一次請求，Codex 取自 rollout 的 token 事件（Codex 只有 pct、at）；
+   * agy 沒有可靠的上限，只有 tokens（最後一次模型回應的輸入 token），pct 是 null、沒有 size */
   ctx?: {
     pct: number | null
     at: number | null
@@ -105,8 +111,12 @@ export type CockpitTurn = {
   error: boolean
   queued: boolean
   running: boolean
+  /** 只有 agy：這一回合除了使用者輸入以外的步驟數 */
+  steps?: number
 }
-export type CockpitTurns = { now: number; tzOffset: number; turns: CockpitTurn[]; error?: string }
+export type CockpitTurns = { now: number; tzOffset: number; turns: CockpitTurn[]; tool?: 'agy'; error?: string }
+/** /turn-timeline 編號 指定的對象；label 是面板標題用的「編號. 名稱（工具）」 */
+export type CockpitTurnsTarget = { tool: 'claude' | 'agy'; id: string; label: string }
 
 export type CockpitWorktree = {
   path: string
@@ -182,8 +192,8 @@ export type CockpitVersion = {
 }
 
 /** cockpit_cli.py skills：使用者層（user）與入口資料夾層（entry）的 skill（v1.3.0）。 */
-export type CockpitSkill = { name: string; folder: string; description: string; source: 'user' | 'entry' | 'codex'; path: string; error: string | null }
-export type CockpitSkills = { now: number; userDir: string; entryDir: string | null; codexDir: string | null; skills: CockpitSkill[] }
+export type CockpitSkill = { name: string; folder: string; description: string; source: 'user' | 'entry' | 'codex' | 'agy'; path: string; error: string | null }
+export type CockpitSkills = { now: number; userDir: string; entryDir: string | null; codexDir: string | null; agyDir: string | null; skills: CockpitSkill[] }
 
 export type CockpitTreeEntry ={ name: string; kind: 'file' | 'dir' | 'other'; size: number }
 
@@ -195,6 +205,7 @@ declare module 'claude-code' {
       editsAll: boolean
       reads: CockpitLoad<CockpitReads>
       turns: CockpitLoad<CockpitTurns>
+      turnsTarget: CockpitTurnsTarget | null
       worktrees: CockpitLoad<CockpitWorktrees>
       agentTimes: Record<string, CockpitAgentTime>
       workflows: CockpitLoad<CockpitAgentsData>

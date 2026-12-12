@@ -12,6 +12,7 @@ import type {
   CockpitLoad,
   CockpitSession,
   CockpitTurns,
+  CockpitTurnsTarget,
   CockpitWindow,
   CockpitWorktree,
   CockpitWorktrees,
@@ -31,6 +32,10 @@ const AGENT_MS = 3000
 const TREE_MS = 10000
 const SLOW_MS = 30000 // 編輯熱點、回合時間軸：解析是增量的，但沒必要更頻繁
 const ACK_TRIES = 8
+
+// 工具標籤：寬版寫全名（agy 照指令名寫小寫）；窄版縮成兩個字母的前綴（沿用使用者的命名習慣：CL＝Claude、CX＝Codex、AG＝agy）
+const toolLabel = (tool: CockpitSession['tool']): string => (tool === 'agy' ? 'agy' : toolName(tool))
+const toolTag = (tool: CockpitSession['tool']): string => (tool === 'codex' ? 'CX' : tool === 'agy' ? 'AG' : 'CL')
 
 const PANES = {
   board: { id: 'session-board', title: 'Session 總覽' },
@@ -60,6 +65,8 @@ const boardState = atom({ plugin: 'haley-cockpit', key: 'board' } as const, EMPT
 const editsState = atom({ plugin: 'haley-cockpit', key: 'edits' } as const, EMPTY as CockpitLoad<CockpitEdits>)
 const editsAll = atom({ plugin: 'haley-cockpit', key: 'editsAll' } as const, false)
 const turnsState = atom({ plugin: 'haley-cockpit', key: 'turns' } as const, EMPTY as CockpitLoad<CockpitTurns>)
+// /turn-timeline 編號：時間軸看哪個 session（Claude 或 agy）；null＝本 session
+const turnsTarget = atom({ plugin: 'haley-cockpit', key: 'turnsTarget' } as const, null as CockpitTurnsTarget | null)
 const worktreeState = atom({ plugin: 'haley-cockpit', key: 'worktrees' } as const, EMPTY as CockpitLoad<CockpitWorktrees>)
 const noticeState = atom({ plugin: 'haley-cockpit', key: 'notice' } as const, null as string | null)
 const configNotice = atom({ plugin: 'haley-cockpit', key: 'configNotice' } as const, null as string | null)
@@ -103,7 +110,10 @@ async function refreshEdits($: Dollar, options: PluginOptions): Promise<void> {
 }
 
 async function refreshTurns($: Dollar, options: PluginOptions): Promise<void> {
-  const args = ['turns', '--session', await $.session.id()]
+  const target = await read($, turnsTarget)
+  const args = !target ? ['turns', '--session', await $.session.id()]
+    : target.tool === 'agy' ? ['turns', '--tool', 'agy', '--session', target.id]
+    : ['turns', '--session', target.id]
   const r = await fetchOnce('turns', () => runCli<CockpitTurns>($, options, args))
   if (r) await update($, turnsState, merge(r, await $.clock.now()))
 }
@@ -320,11 +330,11 @@ export const register: Register = (on, options) => {
     const commands: { name: string; description: string; argumentHint?: string }[] = [
       { name: 'cockpit', description: '一次開啟駕駛艙面板（開哪些可在 /config 設定，預設全部八個）；加 close 全部關閉', argumentHint: '[close]' },
       { name: 'go', description: '依編號或名稱切到某個 session 的終端機；不帶參數時列出編號', argumentHint: '[編號或名稱]' },
-      { name: 'session-board', description: '所有 Claude／Codex session 的狀態、進度與帳號用量（每 5 秒更新；點一列切到該終端機）' },
+      { name: 'session-board', description: '所有 Claude／Codex／agy session 的狀態、進度與帳號用量（每 5 秒更新；點一列切到該終端機）' },
       { name: 'agent-board', description: '本 session 的子代理與工作流程派出的代理：階段、描述、狀態、已執行時間' },
       { name: 'edit-heatmap', description: '本 session 各檔案被 Edit／Write 成功修改的次數（從紀錄檔重建）' },
       { name: 'read-map', description: '本 session 讀了哪些檔案：開場自動載入、Read 涵蓋行數、Bash／PowerShell 推測（含子代理）' },
-      { name: 'turn-timeline', description: '本 session 每回合的耗時、輸出 token、API 呼叫與工具次數' },
+      { name: 'turn-timeline', description: '本 session 每回合的耗時、輸出 token、API 呼叫與工具次數；加編號（與 /go 相同）看該 Claude 或 agy session', argumentHint: '[編號]' },
       { name: 'worktree-map', description: '目前 repo 的 git worktree：路徑、分支、鎖定狀態' },
       { name: 'file-tree', description: '專案檔案樹：展開資料夾、點一下複製路徑（絕對或相對）' },
       { name: 'skill-board', description: '技能清單：使用者層與入口資料夾層的 skills，點一列看描述' },
@@ -348,11 +358,33 @@ export const register: Register = (on, options) => {
 
   const single: [string, PaneKey][] = [
     ['session-board', 'board'], ['agent-board', 'agents'], ['edit-heatmap', 'edits'], ['read-map', 'reads'],
-    ['turn-timeline', 'turns'], ['worktree-map', 'worktrees'], ['file-tree', 'tree'], ['skill-board', 'skills'],
+    ['worktree-map', 'worktrees'], ['file-tree', 'tree'], ['skill-board', 'skills'],
   ]
   for (const [command, key] of single) {
     on('command.run', { command }, async $ => ({ text: (await openPane($, key, options)).text }))
   }
+
+  // /turn-timeline：不帶參數看本 session；/turn-timeline 3 看編號 3（與 /go 同一套編號）的 Claude 或 agy session
+  on('command.run', { command: 'turn-timeline' }, async ($, e) => {
+    const arg = e.args.trim()
+    let target: CockpitTurnsTarget | null = null
+    if (arg) {
+      if (!/^\d+$/.test(arg)) return { text: '用法：/turn-timeline 看本 session；/turn-timeline 編號 看該 session（編號與 /go 相同）' }
+      const r = await runCli<CockpitBoard>($, options, ['board', '--stall-minutes', String(stallMinutes(options))])
+      if (!('data' in r)) return { text: `讀取 session 清單失敗：${r.error}` }
+      const s = r.data.sessions.find(x => x.no === Number(arg))
+      if (!s) return { text: `沒有編號 ${arg}；輸入 /go 看目前的編號。` }
+      if (s.tool === 'codex') return { text: `編號 ${arg} 是 Codex session：回合時間軸目前只支援 Claude 與 agy。` }
+      if (!s.id) return { text: `編號 ${arg} 還沒對應到對話，看不到回合。` }
+      if (!(s.tool === 'claude' && s.id === (await $.session.id()))) {
+        target = { tool: s.tool, id: s.id, label: `${s.no}. ${s.terminal || s.title || s.project}（${toolLabel(s.tool)}）` }
+      }
+    }
+    const before = await read($, turnsTarget)
+    if ((before?.id ?? null) !== (target?.id ?? null)) await update($, turnsState, () => EMPTY as CockpitLoad<CockpitTurns>) // 換了對象：不要先畫出上一個的回合
+    await update($, turnsTarget, () => target)
+    return { text: (await openPane($, 'turns', options)).text }
+  })
 
   on('command.run', { command: 'cockpit' }, async ($, e) => {
     if (/^(close|關閉)$/i.test(e.args.trim())) {
@@ -381,7 +413,7 @@ export const register: Register = (on, options) => {
     if (!('data' in r)) return { text: `讀取 session 清單失敗：${r.error}` }
     const rows = r.data.sessions
     const dot: Record<string, string> = { running: '●', stalled: '▲', idle: '○' }
-    const label = (s: CockpitSession) => `${s.no}. ${dot[s.state] ?? '?'} ${s.terminal || s.title || s.project}（${toolName(s.tool)}，${s.project}）`
+    const label = (s: CockpitSession) => `${s.no}. ${dot[s.state] ?? '?'} ${s.terminal || s.title || s.project}（${toolLabel(s.tool)}，${s.project}）`
     const listing = rows.map(label).join('\n')
     const arg = e.args.trim()
     if (!arg) return { text: `用法：/go 編號或名稱（編號與狀態列、面板相同）\n${listing}` }
@@ -532,8 +564,8 @@ export const register: Register = (on, options) => {
       const name = s.terminal || s.title || s.project
       // 任務：標題與名稱不同時才再寫一次標題，後面接目前的待辦項目；兩者都沒有就寫專案資料夾名
       const task = [s.title && s.title !== name ? s.title : '', s.plan?.current ?? ''].filter(Boolean).join(' · ') || s.project
-      // 窄版把工具縮成前綴（沿用使用者的命名習慣：CL＝Claude、CX＝Codex）
-      const tag = s.tool === 'codex' ? 'CX' : 'CL'
+      // 窄版把工具縮成前綴（見 toolTag）
+      const tag = toolTag(s.tool)
       // 每列一條迷你進度條：有待辦清單時是完成比例；沒有清單但有工作流程在跑時，是代理的完成比例；都沒有時，執行中畫成網點、其他留空
       const wf = s.workflow
       const wfPct = wf && wf.total > 0 ? (wf.done / wf.total) * 100 : null
@@ -546,9 +578,10 @@ export const register: Register = (on, options) => {
         ? `${s.plan.done}/${s.plan.total}` + (s.plan.eta !== null ? ` ≈${span(s.plan.eta)}` : s.plan.done >= s.plan.total ? ' 完成' : '')
         : wf ? `代理 ${wf.done}/${wf.total}` + (wfEta !== null ? ` ≈${span(wfEta)}` : '')
         : '無計畫')
+      // agy 沒有可靠的 context 上限：只有 token 數（例如 182k），不顯示比例
       const ctx = s.ctx && s.ctx.pct !== null
         ? `${Math.round(s.ctx.pct)}%` + (ctxCap && s.ctx.size ? ` /${shortTokens(s.ctx.size)}` : '')
-        : ''
+        : s.ctx?.tokens ? `${Math.round(s.ctx.tokens / 1000)}k` : ''
       const turn = (s.state === 'running' || s.state === 'stalled') && s.turn ? span(s.turn.seconds) : ''
       const lastAgo = s.lastActivity ? ago(now - s.lastActivity) : '—'
       const last = s.pendingTools.length > 0 && (s.state === 'running' || s.state === 'stalled')
@@ -563,7 +596,7 @@ export const register: Register = (on, options) => {
       return (
         <Button key={`row:${s.tool}:${s.pid}`} plain {...(s.no <= 9 ? { hotkey: String(s.no) } : {})} onPress={doSwitch}>
           <Text color={color}>{fit(mark + label, W.state)}</Text>
-          <Text dimColor>{fit(W.tool ? toolName(s.tool) : '', W.tool)}</Text>
+          <Text dimColor>{fit(W.tool ? toolLabel(s.tool) : '', W.tool)}</Text>
           <Text>{fit((W.tool ? '' : tag + ' ') + name, W.name - 1) + ' '}</Text>
           <Text>{fit(task, taskW - 1) + ' '}</Text>
           <Text color={s.plan || wf ? 'text' : s.state === 'running' ? 'success' : 'subtle'}>{fit(progress, W.progress)}</Text>
@@ -585,6 +618,7 @@ export const register: Register = (on, options) => {
         {(claude.models ?? []).map(m => usageRow(`u-m-${m.label}`, `${m.label} 7 天`, { used: m.used, resetsAt: m.resetsAt }))}
         {codex ? usageRow('u-x1', `Codex ${windowLabel(codex.primary?.windowMinutes)}`, codex.primary, sp?.x1, '') : null}
         {codex?.secondary ? usageRow('u-x2', `Codex ${windowLabel(codex.secondary.windowMinutes)}`, codex.secondary) : null}
+        {(b.usage.agy?.windows ?? []).map(w => usageRow(`u-agy-${w.id}`, `agy ${w.windowMinutes ? windowLabel(w.windowMinutes) : w.window}`, w))}
         {!claude.five_hour && !claude.seven_day ? <Text dimColor>Claude 用量要等任一個 session 收到 API 回應後才有數字</Text> : null}
         <Text> </Text>
         <Box>
@@ -664,6 +698,7 @@ export const register: Register = (on, options) => {
   on('ui.render', { component: 'Pane', requestId: 'turn-timeline' }, async ($, e) => {
     const { Box, Text, Button } = $.ui.resolve(e)
     const load = await read($, turnsState)
+    const target = await read($, turnsTarget)
     const cols = Math.max(40, e.props.bodyColumns)
     const d = load.data
     const toolbar = <Button key="refresh" hotkey="r" onPress={() => void refreshTurns($, options)}>重新整理</Button>
@@ -685,7 +720,8 @@ export const register: Register = (on, options) => {
     return (
       <Box flexDirection="column">
         {toolbar}
-        <Text dimColor>{`本 session：${turns.length} 回合，合計 ${span(totalS)}、輸出 ${count(totalOut)} token`}</Text>
+        <Text dimColor>{`${target ? target.label : '本 session'}：${turns.length} 回合，合計 ${span(totalS)}、輸出 ${count(totalOut)} token`}</Text>
+        {d.error ? <Text color="warning">{d.error}</Text> : null}
         <Text dimColor>{right('#', 3) + ' ' + fit('開始', 7) + fit('耗時', barW + 1) + right('時間', 12) + right('輸出', 9) + right('呼叫', 6) + right('工具', 6) + '  狀態'}</Text>
         {turns.slice(-Math.max(room, 30)).map(t => {
           const [filled] = bar((t.seconds / max) * 100, barW)

@@ -1,5 +1,5 @@
 # 路徑： collector\cockpit\skills.py
-# /skill-board 的資料（v1.3.0，Haley 2026-11-16 裁定 D7：預設只列使用者層與入口資料夾層；Codex 的 ~\.agents\skills 是選配，預設不讀）。
+# /skill-board 的資料（v1.3.0，Haley 2026-11-16 裁定 D7：預設只列使用者層與入口資料夾層；Codex 的 ~\.agents\skills、agy 的 ~\.gemini\config\skills 是選配，預設不讀）。
 # 預設只讀兩個位置：~\.claude\skills\<名稱>\SKILL.md、<入口資料夾>\.claude\skills\<名稱>\SKILL.md；
 # 每個 SKILL.md 只讀開頭 --- 之間的 name、description，不讀本文、不讀同資料夾的其他檔案。
 import os
@@ -80,7 +80,13 @@ def codex_dir():
     return os.path.join(os.path.expanduser("~"), ".agents", "skills")
 
 
-def collect(entry_root, include_codex=False):
+def agy_dir():
+    """agy（Antigravity CLI）的使用者層 skills：~\\.gemini\\config\\skills（選配，設定「技能清單：也列 agy 的 skills」打開才讀）。
+    SKILL.md 開頭欄位格式與 Claude 相同（--- 之間的 name、description），所以沿用 scan。"""
+    return os.path.join(os.path.expanduser("~"), ".gemini", "config", "skills")
+
+
+def collect(entry_root, include_codex=False, include_agy=False):
     user_dir = os.path.join(common.CLAUDE_DIR, "skills")
     entry_dir = os.path.join(entry_root, ".claude", "skills") if entry_root else None
     rows = scan(user_dir, "user")
@@ -90,4 +96,7 @@ def collect(entry_root, include_codex=False):
     cx = codex_dir() if include_codex else None
     if cx:
         rows += scan(cx, "codex")
-    return {"now": common.now(), "userDir": user_dir, "entryDir": entry_dir, "codexDir": cx, "skills": rows}
+    ag = agy_dir() if include_agy else None
+    if ag:
+        rows += scan(ag, "agy")
+    return {"now": common.now(), "userDir": user_dir, "entryDir": entry_dir, "codexDir": cx, "agyDir": ag, "skills": rows}

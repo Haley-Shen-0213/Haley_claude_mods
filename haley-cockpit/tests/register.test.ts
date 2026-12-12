@@ -1,5 +1,5 @@
 // 路徑： tests\register.test.ts
-// haley-cockpit 行為測試（claude plugin test）：總覽面板（進度、Fable 用量、ctx 比例與上限、點一列切換）、/go、/cockpit、
+// haley-cockpit 行為測試（claude plugin test）：總覽面板（進度、Fable 用量、ctx 比例與上限、點一列切換、agy 列的標籤與 ctx）、/go、/turn-timeline 編號、/cockpit、
 // 代理面板的工作流程、讀取紀錄、專案檔案樹、worktree 解析、子代理檢視。
 // 收集器（Python）、切換程式（PowerShell）與檔案系統都用掛鉤假造：測試環境沒有 fs、process，引擎底下沒人回答的呼叫會直接丟錯。
 // $ 上的呼叫在掛鉤裡以 { value } 回答（OpEventResult）。
@@ -75,6 +75,7 @@ const SKILLS = {
   userDir: 'C:\\Users\\tester\\.claude\\skills',
   entryDir: 'D:\\work\\alpha\\.claude\\skills',
   codexDir: null,
+  agyDir: null,
   skills: [
     { name: 'explain', folder: 'explain', description: '解釋系統怎麼運作', source: 'user', path: 'x', error: null },
     { name: 'recall', folder: 'recall', description: '接續主題前重建現況：已裁定的事、試過沒成功的做法', source: 'user', path: 'x', error: null },
@@ -138,6 +139,12 @@ type Calls = {
   listing: Record<string, Entry[]>
   /** 假的 `version` 子命令輸出（/cockpit-version）；--check 時 checkedNow 自動設為 true */
   version: Record<string, unknown>
+  /** 假的 `board` 子命令輸出；沒給就用 BOARD */
+  board?: unknown
+  /** 假的 `skills` 子命令輸出；沒給就用 SKILLS */
+  skills?: unknown
+  /** 假的 `turns` 子命令輸出；沒給就是沒有回合 */
+  turns?: unknown
 }
 
 function newCalls(): Calls {
@@ -269,13 +276,13 @@ function world(on: On, calls: Calls): void {
   on('fs.list', ($, e) => ({ value: calls.listing[e.path] ?? [] }))
   on('process.run', ($, e) => {
     calls.argv.push([...e.argv])
-    if (e.argv.includes('board')) return ran(0, JSON.stringify(BOARD))
+    if (e.argv.includes('board')) return ran(0, JSON.stringify(calls.board ?? BOARD))
     if (e.argv.includes('agents')) return ran(0, JSON.stringify(calls.agents))
     if (e.argv.includes('edits')) return ran(0, JSON.stringify({ now: NOW_S, tzOffset: 28800, files: [], total: 0 }))
     if (e.argv.includes('reads')) return ran(0, JSON.stringify(READS))
-    if (e.argv.includes('skills')) return ran(0, JSON.stringify(SKILLS))
+    if (e.argv.includes('skills')) return ran(0, JSON.stringify(calls.skills ?? SKILLS))
     if (e.argv.includes('version')) return ran(0, JSON.stringify({ ...calls.version, checkedNow: e.argv.includes('--check') }))
-    if (e.argv.includes('turns')) return ran(0, JSON.stringify({ now: NOW_S, tzOffset: 28800, turns: [] }))
+    if (e.argv.includes('turns')) return ran(0, JSON.stringify(calls.turns ?? { now: NOW_S, tzOffset: 28800, turns: [] }))
     if (e.argv[0] === 'git') return ran(0, PORCELAIN)
     if (e.argv[0] === 'powershell') return ran(0, calls.ps)
     return ran(1, '', 'unexpected call')
@@ -408,6 +415,94 @@ test('/go：不帶參數列出編號，依編號或名稱切換，並處理各�
   expect((await $.command.run(cmd('go', '3'))).text ?? '').toContain('切換失敗')
 })
 
+/** agy（Antigravity CLI）的一列：欄位與 Codex 列相同，沒有待辦清單與 ctx。 */
+const AGY_ROW = {
+  no: 5, host: 'vscode', tabTitles: ['草稿審閱'],
+  tool: 'agy', id: 'conv-zeta', pid: 1234, pids: [1234, 1235, 333], cwd: 'D:\\work\\zeta', project: 'zeta',
+  title: '草稿審閱', state: 'running', since: NOW_S - 75, lastActivity: NOW_S - 4, pendingTools: [], lastError: false,
+  startedAt: NOW_S - 600, turn: { startedAt: NOW_S - 75, seconds: 75 },
+}
+
+test('agy 的 session：窄版前綴 AG、寬版工具欄 agy、/go 清單寫 agy', async ($, on) => {
+  const calls = newCalls()
+  world(on, calls)
+  calls.board = { ...BOARD, counts: { ...BOARD.counts, running: 3 }, sessions: [...BOARD.sessions, AGY_ROW] }
+  await $.command.run(cmd('session-board'))
+  const wide = await $.ui.mount({ plugin: 'haley-cockpit', surface: 'terminal', component: 'Pane', requestId: 'session-board', props: paneProps('Session 總覽') })
+  expect(await wide.find({ type: 'Text', text: /^agy\s*$/ })).toBeDefined()
+  expect(await wide.find({ type: 'Text', text: /^Claude\s*$/ })).toBeDefined()
+  expect(await wide.find({ type: 'Text', text: /草稿審閱/ })).toBeDefined()
+  await wide.unmount()
+  const narrow = await $.ui.mount({
+    plugin: 'haley-cockpit', surface: 'terminal', component: 'Pane', requestId: 'session-board',
+    props: { ...paneProps('Session 總覽'), bodyColumns: 100 },
+  })
+  expect(await narrow.find({ type: 'Text', text: /AG 草稿審閱/ })).toBeDefined()
+  expect(await narrow.find({ type: 'Text', text: /CX 審查/ })).toBeDefined()
+  await narrow.unmount()
+  const list = await $.command.run(cmd('go'))
+  expect(list.text ?? '').toContain('5. ● 草稿審閱（agy，zeta）')
+  expect(list.text ?? '').toContain('2. ▲ 審查（Codex，beta）')
+  // VS Code 裡的 agy：和其他工具一樣寫切換請求，帶上 tool
+  const go = await $.command.run(cmd('go', '5'))
+  expect(go.text).toBe('已請 VS Code 切換到「草稿審閱」')
+  const req = JSON.parse(calls.writes.find(w => w.path.endsWith('switch-request.json'))?.text ?? '{}')
+  expect(req.tool).toBe('agy')
+  expect(req.pids).toEqual([1234, 1235, 333])
+})
+
+test('agy 的 ctx 沒有上限：只顯示 token 數，不顯示比例', async ($, on) => {
+  const calls = newCalls()
+  world(on, calls)
+  calls.board = { ...BOARD, sessions: [...BOARD.sessions, { ...AGY_ROW, turnCount: 4, ctx: { pct: null, at: NOW_S - 4, tokens: 182400 } }] }
+  await $.command.run(cmd('session-board'))
+  const ui = await $.ui.mount({ plugin: 'haley-cockpit', surface: 'terminal', component: 'Pane', requestId: 'session-board', props: paneProps('Session 總覽') })
+  expect(await ui.find({ type: 'Text', text: /^182k\s*$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /62%/ })).toBeDefined()
+  await ui.unmount()
+})
+
+/** 虛構的 agy 回合（cockpit_cli.py turns --tool agy 的輸出形狀） */
+const AGY_TURNS = {
+  now: NOW_S, tzOffset: 28800, tool: 'agy',
+  turns: [
+    { index: 1, start: NOW_S - 900, seconds: 120, calls: 3, steps: 7, outputTokens: 2400, inputTokens: 90000, tools: 4, interrupted: false, error: false, queued: false, running: false },
+    { index: 2, start: NOW_S - 75, seconds: 75, calls: 1, steps: 2, outputTokens: 300, inputTokens: 40000, tools: 1, interrupted: false, error: false, queued: false, running: true },
+  ],
+}
+
+test('/turn-timeline 編號：agy 帶 --tool agy 與對話 id、Claude 帶 session id；Codex 與沒有的編號說明原因；不帶編號回到本 session', async ($, on) => {
+  const calls = newCalls()
+  world(on, calls)
+  calls.board = { ...BOARD, sessions: [...BOARD.sessions, AGY_ROW] }
+  calls.turns = AGY_TURNS
+  const turnArgv = () => calls.argv.filter(a => a.includes('turns')).pop() ?? []
+  const out = await $.command.run(cmd('turn-timeline', '5'))
+  expect(out.text ?? '').toContain('回合時間軸')
+  expect(turnArgv().slice(-5)).toEqual(['turns', '--tool', 'agy', '--session', 'conv-zeta'])
+  const ui = await $.ui.mount({ plugin: 'haley-cockpit', surface: 'terminal', component: 'Pane', requestId: 'turn-timeline', props: paneProps('回合時間軸') })
+  expect(await ui.find({ type: 'Text', text: /5\. 草稿審閱（agy）：2 回合/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /執行中/ })).toBeDefined()
+  await ui.unmount()
+
+  await $.command.run(cmd('turn-timeline', '3'))
+  expect(turnArgv().slice(-3)).toEqual(['turns', '--session', 'other'])
+  expect(turnArgv()).not.toContain('--tool')
+
+  expect((await $.command.run(cmd('turn-timeline', '2'))).text ?? '').toContain('Codex')
+  expect((await $.command.run(cmd('turn-timeline', '9'))).text ?? '').toContain('沒有編號 9')
+
+  calls.turns = undefined
+  await $.command.run(cmd('turn-timeline'))
+  expect(turnArgv().slice(-3)).toEqual(['turns', '--session', 'self-id'])
+  const own = await $.ui.mount({ plugin: 'haley-cockpit', surface: 'terminal', component: 'Pane', requestId: 'turn-timeline', props: paneProps('回合時間軸') })
+  expect(await own.find({ type: 'Text', text: /本 session：0 回合/ })).toBeDefined()
+  await own.unmount()
+  // 編號指到自己：等同本 session
+  await $.command.run(cmd('turn-timeline', '1'))
+  expect(turnArgv().slice(-3)).toEqual(['turns', '--session', 'self-id'])
+})
+
 const ALL_PANES = ['agent-board', 'edit-heatmap', 'file-tree', 'read-map', 'session-board', 'skill-board', 'turn-timeline', 'worktree-map']
 
 test('/cockpit 一次開啟全部面板，close 全部關閉', async ($, on) => {
@@ -503,6 +598,33 @@ test('技能清單：設定打開「也列 Codex 的 skills」才帶 --codex', a
   calls.argv.length = 0
   await $.command.run(cmd('skill-board'))
   expect(calls.argv.find(a => a.includes('skills')) ?? []).toContain('--codex')
+})
+
+test('技能清單：設定打開「也列 agy 的 skills」才帶 --agy，且面板另列 agy 一組', async ($, on) => {
+  const calls = newCalls()
+  calls.skills = {
+    ...SKILLS,
+    agyDir: 'C:\\Users\\tester\\.gemini\\config\\skills',
+    skills: [...SKILLS.skills, { name: 'fake-agy-skill', folder: 'fake-agy-skill', description: '虛構的 agy 技能', source: 'agy', path: 'x', error: null }],
+  }
+  world(on, calls)
+  let agy = false
+  // 設定列的完整型別不影響這個測試要驗的事，這裡不重複現有測試已有的型別警告
+  on('config.list', () => ({
+    value: [{ key: 'haley-cockpit.skillsAgy', label: 'x', kind: 'boolean', value: agy, provider: { kind: 'plugin', name: 'haley-cockpit' }, isLocked: false }] as never,
+  }))
+  await $.command.run(cmd('skill-board'))
+  expect(calls.argv.find(a => a.includes('skills')) ?? []).not.toContain('--agy')
+  agy = true
+  calls.argv.length = 0
+  await $.command.run(cmd('skill-board'))
+  expect(calls.argv.find(a => a.includes('skills')) ?? []).toContain('--agy')
+  const ui = await $.ui.mount({ plugin: 'haley-cockpit', surface: 'terminal', component: 'Pane', requestId: 'skill-board', props: paneProps('技能清單') })
+  expect(await ui.find({ type: 'Text', text: /agy（選配） 1 個/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /虛構的 agy 技能/ })).toBeUndefined()
+  await ui.press({ key: 'skill:agy:fake-agy-skill' })
+  expect(await ui.find({ type: 'Text', text: /虛構的 agy 技能/ })).toBeDefined()
+  await ui.unmount()
 })
 
 test('/cockpit-version：顯示版本、安裝方式、更新模式與上次查到的最新版；check 才帶 --check', { options: { updateMode: '可選' } }, async ($, on) => {
@@ -663,4 +785,38 @@ test('檔案樹：預設略過 .git，點資料夾展開，點檔名複製絕對
   // 顯示全部：.git 出現
   await ui.press({ key: 'all' })
   expect(await ui.find({ type: 'Text', text: /\.git/ })).toBeDefined()
+})
+
+/** agy 帳號額度（背景查官方 agy usage 取得）：畫面顯示的那一組視窗，5 小時在前 */
+const AGY_USAGE = {
+  seenAt: NOW_S - 30,
+  windows: [
+    { id: 'g5', window: '5h', windowMinutes: 300, used: 44, resetsAt: NOW_S + 7200 },
+    { id: 'gw', window: 'weekly', windowMinutes: 10080, used: 85, resetsAt: NOW_S + 86400 * 4 },
+    { id: 'gx', window: 'monthly', windowMinutes: null, used: null, resetsAt: NOW_S - 60 },
+  ],
+}
+
+test('總覽面板：用量區多 agy 額度（5 小時、7 天，認不得的視窗照原文、重置後顯示已重置）；沒有 agy 額度時不出現', async ($, on) => {
+  const calls = newCalls()
+  world(on, calls)
+  await $.command.run(cmd('session-board'))
+  const without = await $.ui.mount({ plugin: 'haley-cockpit', surface: 'terminal', component: 'Pane', requestId: 'session-board', props: paneProps('Session 總覽') })
+  expect(await without.find({ type: 'Text', text: /Codex 7 天/ })).toBeDefined()
+  expect(await without.find({ type: 'Text', text: /agy 5 小時/ })).toBeUndefined()
+  expect(await without.find({ type: 'Text', text: /agy 7 天/ })).toBeUndefined()
+  await without.unmount()
+  calls.board = { ...BOARD, usage: { ...BOARD.usage, agy: AGY_USAGE } }
+  await $.command.run(cmd('session-board'))
+  const ui = await $.ui.mount({ plugin: 'haley-cockpit', surface: 'terminal', component: 'Pane', requestId: 'session-board', props: paneProps('Session 總覽') })
+  expect(await ui.find({ type: 'Text', text: /agy 5 小時/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /44%/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /agy 7 天/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /85%/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /agy monthly/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /已重置，等下一次回應更新/ })).toBeDefined()
+  // 其他用量照舊
+  expect(await ui.find({ type: 'Text', text: /Codex 7 天/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /Fable 7 天/ })).toBeDefined()
+  await ui.unmount()
 })

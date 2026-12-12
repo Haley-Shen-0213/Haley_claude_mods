@@ -1,10 +1,10 @@
 # 路徑： collector\cockpit\board.py
-# 把 Claude 與 Codex 的 session 收集結果、帳號用量合成一份總覽；狀態列（輕量）與 mod 面板（完整）共用。
+# 把 Claude、Codex 與 agy 的 session 收集結果、帳號用量合成一份總覽；狀態列（輕量）與 mod 面板（完整）共用。
 import glob
 import os
 import time
 
-from . import claude_sessions, codex_sessions, common, usage, usage_fetch
+from . import agy_sessions, agy_usage, claude_sessions, codex_sessions, common, usage, usage_fetch
 from .winproc import Processes
 
 CODEX_SCAN_EVERY = 60  # 秒：翻 rollout 找 Codex 額度的最短間隔（讀 6 個檔尾，各最多 256 KB）
@@ -63,8 +63,10 @@ def attach_claude_ctx(rows):
 
 def tab_titles(r):
     """終端機分頁可能顯示的名稱，給切換程式比對。Claude：標題（還沒有任何對話時沒有標題，分頁固定叫 Claude Code）；
-    Codex：thread 名稱，分頁上可能後面再接「 | 專案」。"""
+    Codex：thread 名稱，分頁上可能後面再接「 | 專案」；agy：對話標題（還沒有標題時不提供，交給排除法）。"""
     title = (r.get("title") or "").strip()
+    if r.get("tool") == "agy":
+        return [title] if title else []
     if r.get("tool") == "codex":
         return [t for t in (title, f"{title} | {r.get('project') or ''}".strip(" |") if title else "") if t]
     if title and title != (r.get("slug") or ""):
@@ -95,12 +97,14 @@ def collect(detail=False, stall_override=None, with_sparks=False, refresh_usage=
     now_ts = common.now()
     if refresh_usage:
         usage_fetch.maybe_spawn(now_ts)  # 模型專屬額度太舊時，在背景重抓；這一輪先用現有快取
+        agy_usage.maybe_spawn(now_ts)  # agy 額度同理；與上一行各用自己的鎖與時間戳，互不阻擋
     stall_min = common.stall_minutes(stall_override)
     stall_s = stall_min * 60
     procs = Processes()
     rows = claude_sessions.collect(procs, now_ts, stall_s, detail=detail)
     codex_rows, rates = codex_sessions.collect(procs, now_ts, stall_s, detail=detail)
     rows.extend(codex_rows)
+    rows.extend(agy_sessions.collect(procs, now_ts, stall_s, detail=detail))
     if rates:
         usage.record_codex(max(rates, key=lambda r: r[0]))
     # VS Code、子代理、codex exec 的 Codex 不在終端機程序裡，rates 看不到；不論有沒有終端機的 Codex，
