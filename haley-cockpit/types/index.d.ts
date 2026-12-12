@@ -9,11 +9,16 @@ export type CockpitModelLimit = { label: string; used: number | null; resetsAt: 
 /** agy（Antigravity CLI）帳號額度的一個視窗，來自官方 `agy usage --json` 的背景查詢；window 是 agy 給的原文（5h、weekly），windowMinutes 認不得時是 null */
 export type CockpitAgyWindow = CockpitWindow & { id: string; window: string }
 
+/** agy 額度的一個群組（例如「Gemini Models」）：windows 依視窗長短排好，沒有重置時間的視窗 resetsAt 是 null */
+export type CockpitAgyGroup = { name: string; windows: CockpitAgyWindow[] }
+
 export type CockpitUsage = {
   claude: { five_hour?: CockpitWindow; seven_day?: CockpitWindow; models?: CockpitModelLimit[] }
   codex: { primary: CockpitWindow | null; secondary: CockpitWindow | null; plan?: string | null; ts?: number | null } | null
-  /** windows 是畫面顯示的那一組（Gemini 群組，沒有就第一組）、groups 是全部群組；沒裝 agy、沒登入或太久沒查到時是 null 或沒有這個欄位 */
-  agy?: { seenAt: number; windows: CockpitAgyWindow[]; groups: { name: string; windows: CockpitAgyWindow[] }[] } | null
+  /** groups 是全部群組（依 agy 給的順序），畫面逐組顯示，每組前面標組名（群組名稱去掉結尾的 Models）；
+   * windows 只為舊的讀取端保留（Gemini 那一組，沒有就第一組），新的讀取端請讀 groups；
+   * 沒裝 agy、沒登入或太久沒查到時是 null 或沒有這個欄位 */
+  agy?: { seenAt: number; windows: CockpitAgyWindow[]; groups: CockpitAgyGroup[] } | null
 }
 
 export type CockpitPlan = { done: number; total: number; current: string | null; startedAt: number | null; eta: number | null }

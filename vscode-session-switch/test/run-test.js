@@ -24,11 +24,28 @@ const BOARD = {
       models: [{ label: 'Fable', used: 37, resetsAt: NOW + 86400 * 2, seenAt: NOW - 60 }],
     },
     codex: { primary: { used: 35, resetsAt: NOW + 86400, windowMinutes: 10080 }, secondary: null },
+    // agy 額度：兩組（第二組的視窗沒有重置時間）；windows 是舊讀取端用的欄位（Gemini 那一組），畫面依 groups 逐組顯示
     agy: {
       seenAt: NOW - 30,
       windows: [
         { id: 'g5', window: '5h', windowMinutes: 300, used: 44, resetsAt: NOW + 7200 },
         { id: 'gw', window: 'weekly', windowMinutes: 10080, used: 85, resetsAt: NOW + 86400 * 4 },
+      ],
+      groups: [
+        {
+          name: 'Gemini Models',
+          windows: [
+            { id: 'g5', window: '5h', windowMinutes: 300, used: 44, resetsAt: NOW + 7200 },
+            { id: 'gw', window: 'weekly', windowMinutes: 10080, used: 85, resetsAt: NOW + 86400 * 4 },
+          ],
+        },
+        {
+          name: 'Claude and GPT models',
+          windows: [
+            { id: 'c5', window: '5h', windowMinutes: 300, used: 12, resetsAt: null },
+            { id: 'cw', window: 'weekly', windowMinutes: 10080, used: 0, resetsAt: null },
+          ],
+        },
       ],
     },
   },
@@ -56,7 +73,7 @@ const fake = {
     terminals: [terminal('✳ Alpha 中控台', 100), terminal('Beta 審查', 200)],
     activeTerminal: null,
     createOutputChannel: () => ({ appendLine() {}, show() {} }),
-    createStatusBarItem: id => (statusItems[id] = { id, text: '', visible: false, show() { this.visible = true }, hide() { this.visible = false }, dispose() {} }),
+    createStatusBarItem: (id, alignment, priority) => (statusItems[id] = { id, priority, text: '', visible: false, show() { this.visible = true }, hide() { this.visible = false }, dispose() {} }),
     registerWebviewViewProvider: (id, p) => {
       provider = p
       return disposable
@@ -131,13 +148,23 @@ async function waitFor(fn, ms = 8000) {
     assert.strictEqual(statusItems['haleyCockpit.x1'].text, 'Codex 7d ▰▰▱▱▱ 35%')
     assert.strictEqual(statusItems['haleyCockpit.m0'].text, 'Fable 7d ▰▰▱▱▱ 37%')
     assert.strictEqual(statusItems['haleyCockpit.m0'].color.id, 'charts.green')
-    // agy 額度：兩個視窗各一項，排在 Codex 之後、session 之前
-    assert.strictEqual(statusItems['haleyCockpit.a1'].text, 'agy 5h ▰▰▱▱▱ 44%')
+    // agy 額度：每一組的視窗各一項（每組前面標組名），一組接著一組，排在 Codex 之後、session 之前；沒用到的項目隱藏
+    assert.strictEqual(statusItems['haleyCockpit.a1'].text, 'agy Gemini 5h ▰▰▱▱▱ 44%')
     assert.strictEqual(statusItems['haleyCockpit.a1'].color.id, 'charts.green')
     assert.strictEqual(statusItems['haleyCockpit.a2'].text, '7d ▰▰▰▰▱ 85%')
     assert.strictEqual(statusItems['haleyCockpit.a2'].color.id, 'charts.red')
-    assert.ok(statusItems['haleyCockpit.a1'].visible && statusItems['haleyCockpit.a2'].visible)
-    assert.ok(statusItems['haleyCockpit.a1'].tooltip.value.includes('| agy 5 小時 | 44% |'), '滑鼠說明有 agy')
+    assert.strictEqual(statusItems['haleyCockpit.a3'].text, 'agy Claude and GPT 5h ▰▱▱▱▱ 12%')
+    assert.strictEqual(statusItems['haleyCockpit.a3'].color.id, 'charts.green')
+    assert.strictEqual(statusItems['haleyCockpit.a4'].text, '7d ▱▱▱▱▱ 0%')
+    assert.ok(['a1', 'a2', 'a3', 'a4'].every(id => statusItems[`haleyCockpit.${id}`].visible))
+    assert.ok(!statusItems['haleyCockpit.a5'].visible && !statusItems['haleyCockpit.a6'].visible, '沒用到的項目隱藏')
+    const tipText = statusItems['haleyCockpit.a1'].tooltip.value
+    assert.ok(tipText.includes('| agy Gemini 5 小時 | 44% |') && tipText.includes('| agy Claude and GPT 5 小時 | 12% |'), '滑鼠說明兩組都有')
+    // 順序：5h、7d、Fable、Codex、agy 各項（a1 到 a6 由左到右）、session；優先順序越低越靠右
+    const prio = id => statusItems[`haleyCockpit.${id}`].priority
+    const chain = ['c5', 'c7', 'm0', 'x1', 'a1', 'a2', 'a3', 'a4', 'a5', 'a6', 'sessions'].map(prio)
+    assert.deepStrictEqual(chain, [...chain].sort((x, y) => y - x), '依序越來越靠右')
+    assert.strictEqual(new Set(chain).size, chain.length, '優先順序沒有重複')
     assert.ok(statusItems['haleyCockpit.sessions'].text.includes('3 個 session'))
 
     const view = {
@@ -164,7 +191,7 @@ async function waitFor(fn, ms = 8000) {
     await waitFor(() => posted.some(m => m.type === 'render' && m.html.includes('Alpha 中控台')))
     const html = posted[posted.length - 1].html
     assert.ok(html.includes('Beta 審查'), '名稱與終端機分頁相同')
-    assert.ok(html.includes('agy 5 小時') && html.includes('agy 7 天'), '面板用量區有 agy 額度')
+    for (const label of ['agy Gemini 5 小時', 'agy Gemini 7 天', 'agy Claude and GPT 5 小時', 'agy Claude and GPT 7 天']) assert.ok(html.includes(label), `面板用量區有 ${label}`)
     assert.ok(html.indexOf('Alpha 中控台') < html.indexOf('Beta 審查'), '依分頁順序排列')
 
     view.onMessage({ type: 'switch', key: 'codex:22' })

@@ -139,7 +139,7 @@ function refreshNow() {
 
 function item(id, priority, name) {
   if (!items[id]) {
-    // 靠右對齊時，優先順序越低越靠右；排在一起，依序是 5h、7d、模型專屬額度（Fable 等）、Codex、agy 額度、session
+    // 靠右對齊時，優先順序越低越靠右；排在一起，依序是 5h、7d、模型專屬額度（Fable 等）、Codex、agy 每一組的額度、session
     const it = vscode.window.createStatusBarItem(`haleyCockpit.${id}`, vscode.StatusBarAlignment.Right, priority)
     it.name = name
     it.command = 'haleyCockpit.open'
@@ -154,7 +154,9 @@ function updateStatusBar() {
   const usage = latest ? latest.usage : null
   const tip = new vscode.MarkdownString(lastError && !latest ? `讀取失敗：${lastError}` : lib.usageTooltip(usage, now, loadedAt))
   const list = usage ? lib.usageItems(usage, now) : []
-  const order = { c5: -101, c7: -102, m0: -103, m1: -104, x1: -105, a1: -106, a2: -107 }
+  const order = { c5: -101, c7: -102, m0: -103, m1: -104, x1: -105 }
+  // agy 額度的項目編號 a1、a2… 依顯示順序（每組一至兩項、一組接著一組），最多 AGY_MAX_ITEMS 項；沒用到的編號隱藏
+  for (let i = 1; i <= lib.AGY_MAX_ITEMS; i++) order[`a${i}`] = -105 - i
   const owner = id => (id === 'x1' ? 'Codex' : id.startsWith('a') ? 'agy' : 'Claude')
   for (const id of Object.keys(order)) {
     const it = item(id, order[id], `Haley Cockpit：${owner(id)} 用量`)
@@ -168,7 +170,7 @@ function updateStatusBar() {
     it.tooltip = tip
     it.show()
   }
-  const s = item('sessions', -108, 'Haley Cockpit：session 狀態')
+  const s = item('sessions', -106 - lib.AGY_MAX_ITEMS, 'Haley Cockpit：session 狀態')
   if (!show || !latest) {
     if (show && lastError) {
       s.text = '$(warning) 駕駛艙讀取失敗'

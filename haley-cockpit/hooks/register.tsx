@@ -7,12 +7,14 @@ import { atom, read, update } from 'claude-code'
 import type { Color, PluginOptions, Register, Timer } from 'claude-code'
 
 import type {
+  CockpitAgyWindow,
   CockpitBoard,
   CockpitEdits,
   CockpitLoad,
   CockpitSession,
   CockpitTurns,
   CockpitTurnsTarget,
+  CockpitUsage,
   CockpitWindow,
   CockpitWorktree,
   CockpitWorktrees,
@@ -23,7 +25,7 @@ import { refreshReads, registerReads } from './reads'
 import { refreshSkills, registerSkills } from './skills'
 import { startupUpdate, versionText } from './update'
 import {
-  EMPTY, ago, bar, clockText, cockpitDir, count, fetchOnce, fit, level, liveOptions, merge, right, runCli, shortPath, span, spark, stallMinutes, toolName,
+  EMPTY, ago, bar, clockText, cockpitDir, count, fetchOnce, fit, level, liveOptions, merge, right, runCli, shortPath, span, spark, stallMinutes, toolName, width,
 } from './helpers'
 import type { Dollar } from './helpers'
 
@@ -324,6 +326,30 @@ function windowLabel(minutes: number | null | undefined): string {
   return minutes ? `${Math.round(minutes / 60)} 小時` : '視窗'
 }
 
+/** agy 群組名稱換成面板上的標籤：去掉結尾的「 Models」「 models」（Gemini Models → Gemini）；去完是空的就照原樣。
+ *  終端機狀態列（usage.py 的 agy_group_label）與 VS Code 擴充（lib.js）各有一份同樣的規則，改這裡要一起改。 */
+function agyGroupLabel(name: string | null | undefined): string {
+  const n = (name ?? '').trim()
+  for (const suffix of [' Models', ' models']) {
+    if (n.endsWith(suffix) && n.slice(0, -suffix.length).trim()) return n.slice(0, -suffix.length).trim()
+  }
+  return n
+}
+
+/** agy 額度的每一列：依 groups 的順序逐組展開，每個視窗一列，標籤是「agy <組名> <視窗>」；
+ *  沒有 groups 的舊資料退回 windows，當作一組沒有名稱的群組（標籤和以前一樣是「agy <視窗>」）。 */
+function agyRows(agy: CockpitUsage['agy']): { key: string; label: string; w: CockpitAgyWindow }[] {
+  if (!agy) return []
+  const groups = agy.groups?.length ? agy.groups : [{ name: '', windows: agy.windows ?? [] }]
+  return groups.flatMap((g, gi) =>
+    (g.windows ?? []).map((w, wi) => ({
+      key: `u-agy-${gi}-${wi}-${w.id}`,
+      label: ['agy', agyGroupLabel(g.name), w.windowMinutes ? windowLabel(w.windowMinutes) : w.window].filter(Boolean).join(' '),
+      w,
+    })),
+  )
+}
+
 export const register: Register = (on, options) => {
   on('session.start', async ($, e, next) => {
     // 逐個登記並各自攔錯：萬一某個名稱和內建指令撞名而被拒絕，不能連累其他指令與整個 session.start
@@ -516,12 +542,17 @@ export const register: Register = (on, options) => {
     }
     const now = b.now
     const barW = cols >= 120 ? 24 : cols >= 90 ? 16 : 10
+    // agy 額度每一組各列；標籤含組名（例：agy Claude and GPT 5 小時）比 14 格長，所有用量列的標籤欄一起加寬才對得齊，
+    // 但不超過這一欄寬度還放得下的上限：進度條、比例、重置倒數（含 100 欄以上的走勢圖與說明，最寬的一列固定佔 58 格）都不能被擠到換行
+    const agy = agyRows(b.usage.agy)
+    const labelRoom = cols - barW - (cols >= 100 ? 58 : 22)
+    const labelW = Math.max(14, Math.min(Math.max(0, ...agy.map(r => width(r.label) + 1)), labelRoom))
     const usageRow = (key: string, label: string, w: CockpitWindow | null | undefined, sparkVals?: readonly (number | null)[], sparkNote?: string) => {
       if (!w) return null
       if (w.used === null) {
         return (
           <Box key={key}>
-            <Text>{fit(label, 14)}</Text>
+            <Text>{fit(label, labelW)}</Text>
             <Text dimColor>已重置，等下一次回應更新</Text>
           </Box>
         )
@@ -530,7 +561,7 @@ export const register: Register = (on, options) => {
       const reset = w.resetsAt && w.resetsAt > now ? `${span(w.resetsAt - now)}後重置` : ''
       return (
         <Box key={key}>
-          <Text>{fit(label, 14)}</Text>
+          <Text>{fit(label, labelW)}</Text>
           <Text color={level(w.used)}>{filled}</Text>
           <Text dimColor>{empty}</Text>
           <Text color={level(w.used)}>{right(`${w.used.toFixed(0)}%`, 5)}</Text>
@@ -618,7 +649,7 @@ export const register: Register = (on, options) => {
         {(claude.models ?? []).map(m => usageRow(`u-m-${m.label}`, `${m.label} 7 天`, { used: m.used, resetsAt: m.resetsAt }))}
         {codex ? usageRow('u-x1', `Codex ${windowLabel(codex.primary?.windowMinutes)}`, codex.primary, sp?.x1, '') : null}
         {codex?.secondary ? usageRow('u-x2', `Codex ${windowLabel(codex.secondary.windowMinutes)}`, codex.secondary) : null}
-        {(b.usage.agy?.windows ?? []).map(w => usageRow(`u-agy-${w.id}`, `agy ${w.windowMinutes ? windowLabel(w.windowMinutes) : w.window}`, w))}
+        {agy.map(r => usageRow(r.key, r.label, r.w))}
         {!claude.five_hour && !claude.seven_day ? <Text dimColor>Claude 用量要等任一個 session 收到 API 回應後才有數字</Text> : null}
         <Text> </Text>
         <Box>

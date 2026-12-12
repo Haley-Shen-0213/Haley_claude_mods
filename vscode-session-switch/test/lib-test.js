@@ -74,34 +74,97 @@ check('狀態列用量文字與配色，含 Fable', () => {
   assert.ok(tip.includes('| Fable 7 天 | 38% |'))
 })
 
-check('agy 額度：狀態列、滑鼠說明與面板都帶出；沒有 agy 時不出現', () => {
-  const win = (id, window, windowMinutes, used, resetsAt) => ({ id, window, windowMinutes, used, resetsAt })
+const win = (id, window, windowMinutes, used, resetsAt) => ({ id, window, windowMinutes, used, resetsAt })
+
+check('agy 額度（一組）：狀態列、滑鼠說明與面板都帶出，前面標組名；沒有 agy 時不出現', () => {
   const base = { claude: { five_hour: { used: 7, resetsAt: NOW + 3600 } } }
-  const agy = { seenAt: NOW - 60, windows: [win('g5', '5h', 300, 44, NOW + 7200), win('gw', 'weekly', 10080, 85, NOW + 86400 * 5)] }
+  const gemini = { name: 'Gemini Models', windows: [win('g5', '5h', 300, 44, NOW + 7200), win('gw', 'weekly', 10080, 85, NOW + 86400 * 5)] }
+  const agy = { seenAt: NOW - 60, windows: gemini.windows, groups: [gemini] }
   const items = lib.usageItems({ ...base, agy }, NOW)
   assert.deepStrictEqual(items.map(i => [i.id, i.level]), [['c5', 'ok'], ['a1', 'ok'], ['a2', 'bad']])
-  assert.strictEqual(items[1].text, 'agy 5h ▰▰▱▱▱ 44%')
+  assert.strictEqual(items[1].text, 'agy Gemini 5h ▰▰▱▱▱ 44%')
   assert.strictEqual(items[2].text, '7d ▰▰▰▰▱ 85%')
   assert.ok(items[1].reset.includes('2時00分後'), '重置時間：2 小時後')
-  // 視窗最多顯示兩個；認不得的視窗長度照 agy 給的原文；重置之後用量未知
-  const more = { windows: [win('a', 'monthly', null, 20, NOW + 100), win('b', '5h', 300, 25, NOW + 100), win('c', '3h', 180, 40, NOW + 100)] }
-  assert.deepStrictEqual(lib.usageItems({ agy: more }, NOW).map(i => i.text), ['agy monthly ▰▱▱▱▱ 20%', '5h ▰▱▱▱▱ 25%'])
-  assert.strictEqual(lib.usageItems({ agy: { windows: [win('c', '3h', 180, 40, NOW + 100)] } }, NOW)[0].text, 'agy 3h ▰▰▱▱▱ 40%')
-  const expired = lib.usageItems({ agy: { windows: [win('g5', '5h', 300, null, NOW - 10)] } }, NOW)
-  assert.deepStrictEqual([expired[0].text, expired[0].used], ['agy 5h 已重置', null])
+  // 每組最多顯示兩個視窗；認不得的視窗長度照 agy 給的原文；重置之後用量未知
+  const more = { groups: [{ name: 'Gemini Models', windows: [win('a', 'monthly', null, 20, NOW + 100), win('b', '5h', 300, 25, NOW + 100), win('c', '3h', 180, 40, NOW + 100)] }] }
+  assert.deepStrictEqual(lib.usageItems({ agy: more }, NOW).map(i => i.text), ['agy Gemini monthly ▰▱▱▱▱ 20%', '5h ▰▱▱▱▱ 25%'])
+  assert.strictEqual(lib.usageItems({ agy: { groups: [{ name: 'Gemini Models', windows: [win('c', '3h', 180, 40, NOW + 100)] }] } }, NOW)[0].text, 'agy Gemini 3h ▰▰▱▱▱ 40%')
+  const expired = lib.usageItems({ agy: { groups: [{ name: 'Gemini Models', windows: [win('g5', '5h', 300, null, NOW - 10)] }] } }, NOW)
+  assert.deepStrictEqual([expired[0].text, expired[0].used], ['agy Gemini 5h 已重置', null])
   const tip = lib.usageTooltip({ ...base, agy }, NOW, NOW)
-  assert.ok(tip.includes('| agy 5 小時 | 44% |'))
-  assert.ok(tip.includes('| agy 7 天 | 85% |'))
+  assert.ok(tip.includes('| agy Gemini 5 小時 | 44% |'))
+  assert.ok(tip.includes('| agy Gemini 7 天 | 85% |'))
   const html = lib.renderBoard({ now: NOW, stallMinutes: 10, counts: {}, usage: { ...base, agy }, sessions: [] }, [], null)
-  assert.ok(html.includes('agy 5 小時') && html.includes('agy 7 天'), '面板用量區有 agy')
+  assert.ok(html.includes('agy Gemini 5 小時') && html.includes('agy Gemini 7 天'), '面板用量區有 agy')
   assert.ok(html.includes('data-pct="44"') && html.includes('data-pct="85"'))
-  // 沒有 agy（沒裝、沒登入、太久沒查到）：一律不出現，也不影響其他項目
-  for (const none of [undefined, null, { windows: [] }]) {
+  // 沒有 agy（沒裝、沒登入、太久沒查到）或沒有任何一組有視窗：一律不出現，也不影響其他項目
+  for (const none of [undefined, null, {}, { windows: [] }, { windows: [], groups: [] }, { groups: [{ name: 'x', windows: [] }, null, '壞的'] }]) {
     const usage = { ...base, agy: none }
     assert.deepStrictEqual(lib.usageItems(usage, NOW).map(i => i.id), ['c5'])
     assert.ok(!lib.usageTooltip(usage, NOW, NOW).includes('agy'))
     assert.ok(!lib.renderBoard({ now: NOW, stallMinutes: 10, counts: {}, usage, sessions: [] }, [], null).includes('agy'))
   }
+})
+
+check('agy 額度：舊資料只有 windows、沒有 groups 時，畫面和以前一樣（只有「agy」，沒有組名）', () => {
+  const agy = { seenAt: NOW - 60, windows: [win('g5', '5h', 300, 44, NOW + 7200), win('gw', 'weekly', 10080, 85, NOW + 86400 * 5)] }
+  assert.deepStrictEqual(lib.usageItems({ agy }, NOW).map(i => i.text), ['agy 5h ▰▰▱▱▱ 44%', '7d ▰▰▰▰▱ 85%'])
+  assert.ok(lib.usageTooltip({ agy }, NOW, NOW).includes('| agy 5 小時 | 44% |'))
+  assert.ok(lib.renderBoard({ now: NOW, stallMinutes: 10, counts: {}, usage: { agy }, sessions: [] }, [], null).includes('agy 7 天'))
+})
+
+check('agy 額度（兩組）：每一組都顯示，依 groups 的順序，每組前面標組名；沒有重置時間的視窗只畫比例', () => {
+  const base = { claude: { five_hour: { used: 7, resetsAt: NOW + 3600 } } }
+  const gemini = { name: 'Gemini Models', windows: [win('g5', '5h', 300, 44, NOW + 7200), win('gw', 'weekly', 10080, 85, NOW + 86400 * 5)] }
+  const other = { name: 'Claude and GPT models', windows: [win('c5', '5h', 300, 12, null), win('cw', 'weekly', 10080, 0, null)] }
+  const agy = { seenAt: NOW - 60, windows: gemini.windows, groups: [gemini, other] }
+  const items = lib.usageItems({ ...base, agy }, NOW)
+  assert.deepStrictEqual(items.map(i => [i.id, i.text, i.level]), [
+    ['c5', 'Claude 5h ▱▱▱▱▱ 7%', 'ok'],
+    ['a1', 'agy Gemini 5h ▰▰▱▱▱ 44%', 'ok'],
+    ['a2', '7d ▰▰▰▰▱ 85%', 'bad'],
+    ['a3', 'agy Claude and GPT 5h ▰▱▱▱▱ 12%', 'ok'],
+    ['a4', '7d ▱▱▱▱▱ 0%', 'ok'],
+  ])
+  assert.ok(items[1].reset.includes('2時00分後'))
+  assert.deepStrictEqual([items[3].reset, items[4].reset], ['', ''], '沒有重置時間：不寫重置')
+  // 群組順序換了，畫面跟著換（windows 欄位只是舊讀取端用的，不影響逐組顯示）
+  const swapped = lib.usageItems({ agy: { ...agy, groups: [other, gemini] } }, NOW).map(i => i.text)
+  assert.deepStrictEqual(swapped, ['agy Claude and GPT 5h ▰▱▱▱▱ 12%', '7d ▱▱▱▱▱ 0%', 'agy Gemini 5h ▰▰▱▱▱ 44%', '7d ▰▰▰▰▱ 85%'])
+  // 重置時間已過的視窗只影響自己那一組
+  const expired = { ...agy, groups: [{ ...gemini, windows: [win('g5', '5h', 300, null, NOW - 10), gemini.windows[1]] }, other] }
+  assert.deepStrictEqual(lib.usageItems({ agy: expired }, NOW).map(i => i.text).slice(0, 3), ['agy Gemini 5h 已重置', '7d ▰▰▰▰▱ 85%', 'agy Claude and GPT 5h ▰▱▱▱▱ 12%'])
+  // 滑鼠說明與面板：每組每個視窗都列出，順序同 groups
+  const tip = lib.usageTooltip({ ...base, agy }, NOW, NOW)
+  for (const row of ['| agy Gemini 5 小時 | 44% |', '| agy Gemini 7 天 | 85% |', '| agy Claude and GPT 5 小時 | 12% | — |', '| agy Claude and GPT 7 天 | 0% | — |']) assert.ok(tip.includes(row), row)
+  assert.ok(tip.indexOf('agy Gemini 5 小時') < tip.indexOf('agy Claude and GPT 5 小時'))
+  const html = lib.renderBoard({ now: NOW, stallMinutes: 10, counts: {}, usage: { ...base, agy }, sessions: [] }, [], null)
+  for (const label of ['agy Gemini 5 小時', 'agy Gemini 7 天', 'agy Claude and GPT 5 小時', 'agy Claude and GPT 7 天']) assert.ok(html.includes(label), label)
+  assert.ok(html.indexOf('agy Gemini 5 小時') < html.indexOf('agy Claude and GPT 5 小時'))
+  assert.ok(html.includes('data-pct="12"') && html.includes('data-pct="0"'))
+  assert.strictEqual((html.match(/後重置/g) || []).length, 3, '只有 Claude 5 小時與 Gemini 兩個視窗寫重置倒數')
+  assert.ok(!html.includes('已重置') && !tip.includes('已重置'))
+})
+
+check('agy 額度：狀態列最多顯示每組前兩個視窗、前三組；超過的只在滑鼠說明與面板', () => {
+  const group = (name, n) => ({ name, windows: [win(`${name}-5h`, '5h', 300, 10, null), win(`${name}-7d`, 'weekly', 10080, 20, null), win(`${name}-x`, '3h', 180, 30, null)].slice(0, n) })
+  const agy = { seenAt: NOW, windows: [], groups: [group('One Models', 3), group('Two Models', 1), group('Three Models', 2), group('Four Models', 2)] }
+  const items = lib.usageItems({ agy }, NOW)
+  assert.strictEqual(lib.AGY_MAX_ITEMS, 6)
+  assert.deepStrictEqual(items.map(i => i.id), ['a1', 'a2', 'a3', 'a4', 'a5'])
+  assert.deepStrictEqual(items.map(i => i.text), ['agy One 5h ▰▱▱▱▱ 10%', '7d ▰▱▱▱▱ 20%', 'agy Two 5h ▰▱▱▱▱ 10%', 'agy Three 5h ▰▱▱▱▱ 10%', '7d ▰▱▱▱▱ 20%'])
+  const tip = lib.usageTooltip({ agy }, NOW, NOW)
+  assert.ok(tip.includes('| agy Four 5 小時 |') && tip.includes('| agy One 3 小時 |'), '狀態列放不下的仍在滑鼠說明裡')
+})
+
+check('agy 組名標籤：去掉結尾的「 Models」「 models」；沒有這個結尾、去完會變空、沒有名稱時照原樣', () => {
+  for (const [name, want] of [['Gemini Models', 'Gemini'], ['Claude and GPT models', 'Claude and GPT'], ['Gemini', 'Gemini'], ['Models', 'Models'], [' Models', 'Models'],
+    ['Gemini Modelsx', 'Gemini Modelsx'], ['Gemini  Models', 'Gemini'], ['Models Models', 'Models'], ['', ''], [null, ''], [undefined, '']]) {
+    assert.strictEqual(lib.agyGroupLabel(name), want, String(name))
+  }
+  assert.deepStrictEqual(lib.agyGroups({ groups: [{ name: 'Gemini Models', windows: [{ id: 'a' }] }, { name: '空的', windows: [] }, null, '壞的', { name: 'x', windows: '壞的' }] })
+    .map(g => [g.label, g.windows.length]), [['Gemini', 1]])
+  assert.deepStrictEqual(lib.agyGroups(null), [])
 })
 
 check('面板 HTML：名稱取自終端機、內容跳脫、標出目前的終端機', () => {
