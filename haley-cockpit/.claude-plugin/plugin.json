@@ -27,6 +27,7 @@
       "default": "不問不做"
     },
     "skillsCodex": { "type": "boolean", "title": "技能清單：也列 Codex 的 skills", "description": "打開時 /skill-board 另外列出 ~/.agents/skills（Codex 用）；預設只列使用者層與入口資料夾層", "default": false },
+    "skillsAgy": { "type": "boolean", "title": "技能清單：也列 agy 的 skills", "description": "打開時 /skill-board 另外列出 ~/.gemini/config/skills（agy 用）；預設只列使用者層與入口資料夾層", "default": false },
     "cockpitBoard": { "type": "boolean", "title": "/cockpit 開啟：Session 總覽", "description": "輸入 /cockpit 時是否開啟這個面板；個別指令 /session-board 不受影響", "default": true },
     "cockpitAgents": { "type": "boolean", "title": "/cockpit 開啟：代理與工作流程", "description": "輸入 /cockpit 時是否開啟這個面板；個別指令 /agent-board 不受影響", "default": true },
     "cockpitEdits": { "type": "boolean", "title": "/cockpit 開啟：編輯熱點", "description": "輸入 /cockpit 時是否開啟這個面板；個別指令 /edit-heatmap 不受影響", "default": true },

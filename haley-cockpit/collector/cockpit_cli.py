@@ -100,6 +100,7 @@ def main():
     sk = sub.add_parser("skills", help="技能清單：使用者層與入口資料夾層的 SKILL.md 名稱與描述")
     sk.add_argument("--root", required=True, help="入口資料夾（$.session.root()）")
     sk.add_argument("--codex", action="store_true", help="也列 Codex 的 ~/.agents/skills（選配）")
+    sk.add_argument("--agy", action="store_true", help="也列 agy 的 ~/.gemini/config/skills（選配）")
     ve = sub.add_parser("version", help="版本查詢：目前版本、安裝方式、上次查到的市集最新版；加 --check 馬上向市集查")
     ve.add_argument("--root", required=True, help="目前載入的外掛根目錄（$.plugin.root）")
     ve.add_argument("--check", action="store_true")
@@ -116,7 +117,7 @@ def main():
     if args.cmd == "startup":
         result = updater.startup(args.root, args.check)
     elif args.cmd == "skills":
-        result = skills.collect(args.root, include_codex=args.codex)
+        result = skills.collect(args.root, include_codex=args.codex, include_agy=args.agy)
     elif args.cmd == "version":
         result = updater.version_info(args.root, check_now=args.check)
     elif args.cmd == "update-asked":

@@ -178,8 +178,8 @@ export type CockpitVersion = {
 }
 
 /** cockpit_cli.py skills：使用者層（user）與入口資料夾層（entry）的 skill（v1.3.0）。 */
-export type CockpitSkill = { name: string; folder: string; description: string; source: 'user' | 'entry' | 'codex'; path: string; error: string | null }
-export type CockpitSkills = { now: number; userDir: string; entryDir: string | null; codexDir: string | null; skills: CockpitSkill[] }
+export type CockpitSkill = { name: string; folder: string; description: string; source: 'user' | 'entry' | 'codex' | 'agy'; path: string; error: string | null }
+export type CockpitSkills = { now: number; userDir: string; entryDir: string | null; codexDir: string | null; agyDir: string | null; skills: CockpitSkill[] }
 
 export type CockpitTreeEntry ={ name: string; kind: 'file' | 'dir' | 'other'; size: number }
 

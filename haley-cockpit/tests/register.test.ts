@@ -75,6 +75,7 @@ const SKILLS = {
   userDir: 'C:\\Users\\tester\\.claude\\skills',
   entryDir: 'D:\\work\\alpha\\.claude\\skills',
   codexDir: null,
+  agyDir: null,
   skills: [
     { name: 'explain', folder: 'explain', description: '解釋系統怎麼運作', source: 'user', path: 'x', error: null },
     { name: 'recall', folder: 'recall', description: '接續主題前重建現況：已裁定的事、試過沒成功的做法', source: 'user', path: 'x', error: null },
@@ -140,6 +141,8 @@ type Calls = {
   version: Record<string, unknown>
   /** 假的 `board` 子命令輸出；沒給就用 BOARD */
   board?: unknown
+  /** 假的 `skills` 子命令輸出；沒給就用 SKILLS */
+  skills?: unknown
 }
 
 function newCalls(): Calls {
@@ -275,7 +278,7 @@ function world(on: On, calls: Calls): void {
     if (e.argv.includes('agents')) return ran(0, JSON.stringify(calls.agents))
     if (e.argv.includes('edits')) return ran(0, JSON.stringify({ now: NOW_S, tzOffset: 28800, files: [], total: 0 }))
     if (e.argv.includes('reads')) return ran(0, JSON.stringify(READS))
-    if (e.argv.includes('skills')) return ran(0, JSON.stringify(SKILLS))
+    if (e.argv.includes('skills')) return ran(0, JSON.stringify(calls.skills ?? SKILLS))
     if (e.argv.includes('version')) return ran(0, JSON.stringify({ ...calls.version, checkedNow: e.argv.includes('--check') }))
     if (e.argv.includes('turns')) return ran(0, JSON.stringify({ now: NOW_S, tzOffset: 28800, turns: [] }))
     if (e.argv[0] === 'git') return ran(0, PORCELAIN)
@@ -521,6 +524,33 @@ test('技能清單：設定打開「也列 Codex 的 skills」才帶 --codex', a
   calls.argv.length = 0
   await $.command.run(cmd('skill-board'))
   expect(calls.argv.find(a => a.includes('skills')) ?? []).toContain('--codex')
+})
+
+test('技能清單：設定打開「也列 agy 的 skills」才帶 --agy，且面板另列 agy 一組', async ($, on) => {
+  const calls = newCalls()
+  calls.skills = {
+    ...SKILLS,
+    agyDir: 'C:\\Users\\tester\\.gemini\\config\\skills',
+    skills: [...SKILLS.skills, { name: 'fake-agy-skill', folder: 'fake-agy-skill', description: '虛構的 agy 技能', source: 'agy', path: 'x', error: null }],
+  }
+  world(on, calls)
+  let agy = false
+  // 設定列的完整型別不影響這個測試要驗的事，這裡不重複現有測試已有的型別警告
+  on('config.list', () => ({
+    value: [{ key: 'haley-cockpit.skillsAgy', label: 'x', kind: 'boolean', value: agy, provider: { kind: 'plugin', name: 'haley-cockpit' }, isLocked: false }] as never,
+  }))
+  await $.command.run(cmd('skill-board'))
+  expect(calls.argv.find(a => a.includes('skills')) ?? []).not.toContain('--agy')
+  agy = true
+  calls.argv.length = 0
+  await $.command.run(cmd('skill-board'))
+  expect(calls.argv.find(a => a.includes('skills')) ?? []).toContain('--agy')
+  const ui = await $.ui.mount({ plugin: 'haley-cockpit', surface: 'terminal', component: 'Pane', requestId: 'skill-board', props: paneProps('技能清單') })
+  expect(await ui.find({ type: 'Text', text: /agy（選配） 1 個/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /虛構的 agy 技能/ })).toBeUndefined()
+  await ui.press({ key: 'skill:agy:fake-agy-skill' })
+  expect(await ui.find({ type: 'Text', text: /虛構的 agy 技能/ })).toBeDefined()
+  await ui.unmount()
 })
 
 test('/cockpit-version：顯示版本、安裝方式、更新模式與上次查到的最新版；check 才帶 --check', { options: { updateMode: '可選' } }, async ($, on) => {

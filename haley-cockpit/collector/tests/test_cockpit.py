@@ -809,8 +809,60 @@ class Skills(unittest.TestCase):
             with_cx = skills.collect(entry_root, include_codex=True)
         self.assertEqual([(s["source"], s["name"]) for s in out["skills"]], [("user", "recall"), ("entry", "deploy")])
         self.assertIsNone(out["codexDir"])
+        self.assertIsNone(out["agyDir"])
         self.assertEqual(out["skills"][1]["description"], "")
         self.assertEqual([s["source"] for s in with_cx["skills"]], ["user", "entry", "codex"])
+
+    def test_agy_layer_off_by_default(self):
+        """agy 層預設不讀：開關關時不掃描 ~/.gemini/config/skills，輸出沒有 agy 列、agyDir 是 None。"""
+        home = os.path.join(self.base, "home_agy_off")
+        self._skill(os.path.join(home, ".claude", "skills"), "alpha", "---\nname: alpha\n---\n")
+        self._skill(os.path.join(home, ".gemini", "config", "skills"), "beta-agy", "---\nname: beta-agy\ndescription: 虛構的 agy skill\n---\n")
+        scanned = []
+        real_scan = skills.scan
+
+        def spy(folder, source):
+            scanned.append(source)
+            return real_scan(folder, source)
+
+        with mock.patch.object(common, "CLAUDE_DIR", os.path.join(home, ".claude")), \
+                mock.patch.object(os.path, "expanduser", lambda p: home if p == "~" else p), \
+                mock.patch.object(skills, "scan", spy):
+            out = skills.collect(os.path.join(self.base, "proj_none"))
+        self.assertNotIn("agy", scanned)
+        self.assertIsNone(out["agyDir"])
+        self.assertEqual([s["source"] for s in out["skills"]], ["user"])
+
+    def test_agy_layer_read_when_enabled(self):
+        """開關打開才讀 ~/.gemini/config/skills；沒有 SKILL.md 的資料夾不列；> 與 >- 開頭的多行描述都讀得到。"""
+        home = os.path.join(self.base, "home_agy_on")
+        agy = os.path.join(home, ".gemini", "config", "skills")
+        self._skill(agy, "fake-one", "---\nname: fake-one\ndescription: >-\n  虛構的第一行\n  虛構的第二行\n---\n本文不讀\n")
+        self._skill(agy, "fake-two", "---\nname: fake-two\ndescription: 單行描述\n---\n")
+        os.makedirs(os.path.join(agy, "no-skill-md"))
+        with mock.patch.object(common, "CLAUDE_DIR", os.path.join(home, ".claude")), \
+                mock.patch.object(os.path, "expanduser", lambda p: home if p == "~" else p):
+            out = skills.collect(os.path.join(self.base, "proj_none"), include_agy=True)
+            both = skills.collect(os.path.join(self.base, "proj_none"), include_codex=True, include_agy=True)
+        rows = [s for s in out["skills"] if s["source"] == "agy"]
+        self.assertEqual(out["agyDir"], agy)
+        self.assertEqual([(s["name"], s["folder"], s["description"]) for s in rows],
+                         [("fake-one", "fake-one", "虛構的第一行 虛構的第二行"), ("fake-two", "fake-two", "單行描述")])
+        self.assertTrue(all(s["error"] is None for s in rows))
+        self.assertEqual(len(rows), 2)  # no-skill-md 沒有 SKILL.md，不算
+        # Codex 與 agy 可同時打開，各自獨立：這裡只有 agy 資料夾有內容，Codex 資料夾不存在也不報錯
+        self.assertTrue(both["codexDir"].endswith(os.path.join(".agents", "skills")))
+        self.assertEqual([s["source"] for s in both["skills"]], ["agy", "agy"])
+
+    def test_agy_dir_missing_no_error(self):
+        """~/.gemini/config/skills 不存在（沒裝 agy）：不報錯，只是沒有 agy 的列。"""
+        home = os.path.join(self.base, "home_agy_missing")
+        self._skill(os.path.join(home, ".claude", "skills"), "alpha", "---\nname: alpha\n---\n")
+        with mock.patch.object(common, "CLAUDE_DIR", os.path.join(home, ".claude")), \
+                mock.patch.object(os.path, "expanduser", lambda p: home if p == "~" else p):
+            out = skills.collect(os.path.join(self.base, "proj_none"), include_agy=True)
+        self.assertEqual([s["source"] for s in out["skills"]], ["user"])
+        self.assertTrue(out["agyDir"].endswith(os.path.join("config", "skills")))
 
     def test_entry_same_as_user_not_listed_twice(self):
         home = os.path.join(self.base, "home2")

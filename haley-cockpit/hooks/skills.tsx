@@ -1,7 +1,7 @@
 // 路徑： hooks\skills.tsx
 // /skill-board 技能清單（v1.3.0）：列出使用者層（~\.claude\skills）與入口資料夾層（<入口資料夾>\.claude\skills）的 skill，
-// 點一列展開或收合它的描述。預設只讀這兩個位置的 SKILL.md 開頭欄位；Codex 的 ~\.agents\skills 是選配（Haley 2026-11-16 裁定 D7），
-// 讀取在 collector\cockpit\skills.py。
+// 點一列展開或收合它的描述。預設只讀這兩個位置的 SKILL.md 開頭欄位；Codex 的 ~\.agents\skills 是選配（Haley 2026-11-16 裁定 D7）；
+// agy 的 ~\.gemini\config\skills 也是選配（Haley 2026-12-12 D1 第 3 項），讀取在 collector\cockpit\skills.py。
 import { atom, read, update } from 'claude-code'
 import type { On, PluginOptions } from 'claude-code'
 
@@ -12,11 +12,13 @@ import type { Dollar } from './helpers'
 const skillsState = atom({ plugin: 'haley-cockpit', key: 'skills' } as const, EMPTY as CockpitLoad<CockpitSkills>)
 const skillOpen = atom({ plugin: 'haley-cockpit', key: 'skillOpen' } as const, [] as string[])
 
-const SOURCE_LABEL: Record<CockpitSkill['source'], string> = { user: '使用者層', entry: '入口資料夾', codex: 'Codex（選配）' }
+const SOURCE_LABEL: Record<CockpitSkill['source'], string> = { user: '使用者層', entry: '入口資料夾', codex: 'Codex（選配）', agy: 'agy（選配）' }
 
 export async function refreshSkills($: Dollar, options: PluginOptions): Promise<void> {
-  const codex = (await liveOptions($, options))['skillsCodex'] === true
-  const args = ['skills', '--root', await $.session.root(), ...(codex ? ['--codex'] : [])]
+  const live = await liveOptions($, options)
+  const codex = live['skillsCodex'] === true
+  const agy = live['skillsAgy'] === true
+  const args = ['skills', '--root', await $.session.root(), ...(codex ? ['--codex'] : []), ...(agy ? ['--agy'] : [])]
   const r = await fetchOnce('skills', () => runCli<CockpitSkills>($, options, args))
   if (r) await update($, skillsState, merge(r, await $.clock.now()))
 }
@@ -54,7 +56,7 @@ export function registerSkills(on: On, options: PluginOptions): void {
         </Box>
       )
     }
-    const groups: [CockpitSkill['source'], string | null][] = [['user', d.userDir], ['entry', d.entryDir], ['codex', d.codexDir]]
+    const groups: [CockpitSkill['source'], string | null][] = [['user', d.userDir], ['entry', d.entryDir], ['codex', d.codexDir], ['agy', d.agyDir ?? null]]
     const descW = Math.max(20, cols - 4)
     return (
       <Box flexDirection="column">
@@ -86,7 +88,7 @@ export function registerSkills(on: On, options: PluginOptions): void {
             </Box>
           )
         })}
-        <Text dimColor>{'\n點一列展開或收合描述。只讀上列位置的 SKILL.md 開頭欄位，不讀其他位置；Codex 的 skills 要在設定打開「技能清單：也列 Codex 的 skills」。'}</Text>
+        <Text dimColor>{'\n點一列展開或收合描述。只讀上列位置的 SKILL.md 開頭欄位，不讀其他位置；Codex、agy 的 skills 要在設定打開「技能清單：也列 Codex 的 skills」「技能清單：也列 agy 的 skills」。'}</Text>
         {load.error ? <Text color="warning">{`最近一次更新失敗：${load.error}`}</Text> : null}
       </Box>
     )

@@ -36,7 +36,7 @@
 | `/turn-timeline` | 本 session 每個回合的耗時、輸出 token、API 呼叫與工具次數。<br><br><img src="docs/acceptance/06-turn-timeline.png" alt="/turn-timeline：回合時間軸" width="720"> |
 | `/worktree-map` | 目前 repo 的 git worktree、分支與 HEAD，標出本 session 所在的那一個。<br><br><img src="docs/acceptance/07-worktree-map.png" alt="/worktree-map：git worktree 對照" width="720"> |
 | `/file-tree` | 專案檔案樹：點資料夾展開，點檔名或「複製」複製路徑（絕對或相對）。<br><br><img src="docs/acceptance/02-file-tree.png" alt="/file-tree：專案檔案樹" width="720"> |
-| `/skill-board` | 技能清單：列出使用者層（`~/.claude/skills`）與入口資料夾層（開 session 的資料夾底下 `.claude/skills`）的 skills，點一列展開或收合描述。設定打開「技能清單：也列 Codex 的 skills」時，另外列出 `~/.agents/skills`（預設關）。 |
+| `/skill-board` | 技能清單：列出使用者層（`~/.claude/skills`）與入口資料夾層（開 session 的資料夾底下 `.claude/skills`）的 skills，點一列展開或收合描述。設定打開「技能清單：也列 Codex 的 skills」時，另外列出 `~/.agents/skills`；打開「技能清單：也列 agy 的 skills」時，另外列出 agy 的使用者層 `~/.gemini/config/skills`（兩個都預設關）。 |
 
 狀態列（選用，`haley-cockpit/collector/statusline.py`）：
 
@@ -101,6 +101,7 @@ claude plugin install haley-cockpit --marketplace Haley-Shen-0213/Haley_claude_m
 - `python`：執行收集程式用的 Python，預設 `python`；不在 PATH 上時填完整路徑。
 - `updateMode`（更新模式）：`不問不做`（預設）、`可選`、`全自動`。見下方〈自動更新〉。
 - `skillsCodex`（技能清單：也列 Codex 的 skills）：預設關。
+- `skillsAgy`（技能清單：也列 agy 的 skills）：預設關；只列 agy 的使用者層 `~/.gemini/config/skills`。
 - `cockpitBoard`、`cockpitAgents`、`cockpitEdits`、`cockpitReads`、`cockpitTurns`、`cockpitWorktrees`、`cockpitTree`、`cockpitSkills`（/cockpit 開啟：各面板）：預設全開；用 `/cockpit-config` 切換最方便。
 
 **自動更新（v1.2.0 起，只對方法一）**：
@@ -152,7 +153,7 @@ code --install-extension <上一步印出的 .vsix 路徑>
 - `~/.gemini/antigravity-cli/presence/*.lock`：agy 的鎖檔；開檔讀 1 個位元組後立刻關閉，只用來判斷是否被鎖住，不上鎖、不寫入
 - Windows 的程序清單：程序編號、父程序、執行檔名、啟動時間
 - 專案資料夾的檔名與檔案大小（`/file-tree` 展開時才讀，只列名稱，不讀檔案內容）
-- `~/.claude/skills/*/SKILL.md`、`<入口資料夾>/.claude/skills/*/SKILL.md`（打開選配時加上 `~/.agents/skills/*/SKILL.md`）：`/skill-board` 只讀開頭 `---` 之間的 `name`、`description`，不讀本文與其他檔案
+- `~/.claude/skills/*/SKILL.md`、`<入口資料夾>/.claude/skills/*/SKILL.md`（打開選配時加上 Codex 的 `~/.agents/skills/*/SKILL.md`、agy 的 `~/.gemini/config/skills/*/SKILL.md`）：`/skill-board` 只讀開頭 `---` 之間的 `name`、`description`，不讀本文與其他檔案
 - Windows Terminal 視窗的分頁名稱（UI Automation，只在你點選切換時）
 
 會寫入（全部在 `~/.claude/haley-cockpit/`）：
