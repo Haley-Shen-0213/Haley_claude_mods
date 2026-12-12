@@ -1,6 +1,7 @@
 # 路徑： collector\cockpit\usage.py
 # 帳號用量：Claude 的 5 小時／7 天由各 session 的狀態列寫進共用快取，Codex 取最新一次 rollout 額度回報，agy 的額度由背景查詢（agy_usage.py）寫進 agy 欄位；另存歷史樣本給 mod 畫走勢。
 import json
+import math
 import os
 import re
 
@@ -76,20 +77,100 @@ def record_claude(rate_limits, source=None):
         common.write_json_atomic(USAGE_PATH, store)
 
 
+# ---- context 上限（Haley 2026-12-12 D3 A：比例以自動壓縮門檻為準，旁邊標上限） ----
+# 狀態列輸入的 context_window.used_percentage 是「最後一次請求的輸入 token ÷ 自動壓縮門檻」（沒開自動壓縮時是模型上限），
+# 但輸入裡只有模型上限 context_window_size，沒有門檻本身；所以由同一份輸入的 token 數 ÷ 比例反推。
+# 比例是整數（四捨五入），一次只能算出一個區間；同一個 session 的多次回報取交集，區間夠窄才定出上限。
+CTX_SLACK = 0.005       # 比例與 token 不一定出自同一刻：區間兩端各再放寬 0.5%
+CTX_MAX_SPREAD = 0.1    # 區間寬度超過中點的 10%（比例約低於 10% 時）資訊不足，不定上限
+_NICE_STEPS = (100000, 50000, 10000, 5000, 1000, 100)
+
+
+def _num(v):
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+def ctx_input_tokens(ctx):
+    """狀態列輸入裡最後一次請求的輸入 token（含快取寫入與讀取）：優先用 current_usage 三項相加，沒有時用 total_input_tokens。"""
+    cur = ctx.get("current_usage")
+    if isinstance(cur, dict):
+        vals = [_num(cur.get(k)) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")]
+        total = sum(v for v in vals if v is not None)
+        if total > 0:
+            return total
+    total = _num(ctx.get("total_input_tokens"))
+    return total if total and total > 0 else None
+
+
+def ctx_limit_range(tokens, pct):
+    """一次回報能確定的上限區間 (下限, 上限)：比例是整數時代表真值落在 ±0.5 之內。算不出來回傳 None。"""
+    pct = _num(pct)
+    if not tokens or pct is None or pct <= 0:
+        return None
+    half = 0.5 if pct.is_integer() else 0.005
+    if pct <= half:
+        return None
+    return (tokens / ((pct + half) / 100) * (1 - CTX_SLACK), tokens / ((pct - half) / 100) * (1 + CTX_SLACK))
+
+
+def nice_limit(lo, hi, window=None):
+    """區間內最「整」的數：模型上限在區間內就是它（沒開自動壓縮）；否則依 10 萬、5 萬、1 萬、5 千、1 千、100 的順序，
+    取第一個在區間內有倍數的級距，挑最接近中點的那個。區間太寬（資訊不足）回傳 None。"""
+    mid = (lo + hi) / 2
+    if mid <= 0 or (hi - lo) / mid > CTX_MAX_SPREAD:
+        return None
+    if window and lo <= window <= hi:
+        return int(window)
+    for step in _NICE_STEPS:
+        first = math.ceil(lo / step) * step
+        if first <= hi:
+            last = math.floor(hi / step) * step
+            return int(min(range(int(first), int(last) + 1, step), key=lambda v: abs(v - mid)))
+    return int(round(mid))
+
+
+def _ctx_limit(ctx, old):
+    """本次回報與舊快取合併出的 (上限, 區間)。模型上限換了（換模型）就不沿用舊區間；
+    新區間和舊區間沒有交集（門檻中途改了）就以新的為準。"""
+    window = _num(ctx.get("context_window_size"))
+    rng = ctx_limit_range(ctx_input_tokens(ctx), ctx.get("used_percentage"))
+    if rng and window and rng[0] > window:
+        rng = None  # 門檻不會大於模型上限：token 數和比例對不上，這次不採用
+    same = old.get("size") == ctx.get("context_window_size")
+    prev = old.get("range") if same else None
+    if rng and isinstance(prev, list) and len(prev) == 2:
+        lo, hi = max(rng[0], prev[0]), min(rng[1], prev[1])
+        rng = (lo, hi) if lo <= hi else rng
+    elif not rng and isinstance(prev, list) and len(prev) == 2:
+        rng = tuple(prev)
+    if not rng:
+        return (old.get("limit") if same else None), None
+    limit = nice_limit(rng[0], rng[1], window)
+    if limit is None and same:
+        limit = old.get("limit")
+    return limit, [math.floor(rng[0]), math.ceil(rng[1])]
+
+
 def record_session_ctx(data):
-    """狀態列收到的本 session context 比例與花費，寫成 ctx\\<session_id>.json 給總覽與 VS Code 面板用。
-    context 視窗大小只有 Claude Code 自己知道（依模型而異），所以由各 session 的狀態列回報，不在收集端推算。"""
+    """狀態列收到的本 session context 比例、上限與花費，寫成 ctx\\<session_id>.json 給總覽與 VS Code 面板用；回傳寫入（或沿用）的內容。
+    size 是模型上限，limit 是比例的分母（自動壓縮門檻，沒開時等於模型上限），range 是反推上限用的區間。
+    這些數字只有 Claude Code 自己知道（依模型與設定而異），所以由各 session 的狀態列回報，不在收集端推算。"""
     sid = str(data.get("session_id") or "")
     ctx = data.get("context_window") or {}
     pct = ctx.get("used_percentage")
     if not re.fullmatch(r"[0-9A-Za-z-]{8,64}", sid) or pct is None:
-        return
+        return None
     path = os.path.join(common.CTX_DIR, f"{sid}.json")
-    new = {"pct": float(pct), "size": ctx.get("context_window_size"),
+    old = common.read_json(path)
+    old = old if isinstance(old, dict) else {}
+    limit, rng = _ctx_limit(ctx, old)
+    new = {"pct": float(pct), "size": ctx.get("context_window_size"), "limit": limit, "range": rng,
            "cost": (data.get("cost") or {}).get("total_cost_usd"), "model": (data.get("model") or {}).get("id")}
-    old = common.read_json(path) or {}
     if any(old.get(k) != v for k, v in new.items()):
-        common.write_json_atomic(path, {**new, "at": common.now()})
+        new["at"] = common.now()
+        common.write_json_atomic(path, new)
+        return new
+    return {**new, "at": old.get("at")}
 
 
 def record_usage_text(parsed, now_ts):

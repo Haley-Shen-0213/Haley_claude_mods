@@ -199,6 +199,22 @@ function progressOf(row, now) {
   return { kind: 'empty', pct: 0, text: row.state === 'unknown' ? '找不到對應的紀錄檔' : '閒置' }
 }
 
+/** ctx 上限的 k／M 簡寫（和終端機狀態列、mod 面板同一套）：400000 → 400k、1000000 → 1M、1500000 → 1.5M。 */
+function shortTokens(n) {
+  if (Math.round(n / 1000) >= 1000) return `${(n / 1e6).toFixed(1).replace(/\.0$/, '')}M`
+  if (n >= 1000) return `${Math.round(n / 1000)}k`
+  return String(Math.round(n))
+}
+
+/** 側欄每列的 ctx：比例以自動壓縮門檻為準（沒開時是模型上限，收集器的 ctx.size），後面標上限；滑鼠停留時說明基準。
+ * 舊資料沒有上限（ctx.size）時只顯示比例。 */
+function ctxMeta(ctx) {
+  const pct = Math.round(ctx.pct)
+  const cap = ctx.size ? ` /${shortTokens(ctx.size)}` : ''
+  const tip = ctx.size ? `context 比例以自動壓縮門檻為準（沒開自動壓縮時是模型上限）：上限 ${shortTokens(ctx.size)}` : 'context 比例'
+  return `<span class="lvl-${level(ctx.pct)}" title="${escapeHtml(tip)}">ctx ${pct}%${escapeHtml(cap)}</span>`
+}
+
 function renderBoard(data, terminals, activePid) {
   const now = data.now
   const parts = []
@@ -248,9 +264,7 @@ function renderBoard(data, terminals, activePid) {
       const waiting = row.pendingTools && row.pendingTools.length && (row.state === 'running' || row.state === 'stalled') ? `（等 ${row.pendingTools[0]}）` : ''
       meta.push(`最後動作 ${ago(now - row.lastActivity)}${waiting}`)
     }
-    if (row.ctx && row.ctx.pct !== null && row.ctx.pct !== undefined) {
-      meta.push(`<span class="lvl-${level(row.ctx.pct)}">ctx ${Math.round(row.ctx.pct)}%</span>`)
-    }
+    if (row.ctx && row.ctx.pct !== null && row.ctx.pct !== undefined) meta.push(ctxMeta(row.ctx))
     if (row.lastError) meta.push('<span class="lvl-bad">上回合錯誤</span>')
     const task = [row.title && row.title !== name ? row.title : '', row.plan && row.plan.current ? row.plan.current : ''].filter(Boolean).join(' · ')
     const where = term ? '' : isTerminalHost(row) ? '（在 Windows Terminal，點一下切過去）' : row.window ? `（在另一個 VS Code 視窗：${row.window}）` : '（不在這個視窗）'
@@ -323,6 +337,7 @@ module.exports = {
   buildSwitchContext,
   cleanName,
   clock,
+  ctxMeta,
   describeTerminal,
   escapeHtml,
   findCollector,
@@ -334,6 +349,7 @@ module.exports = {
   progressOf,
   renderBoard,
   rowKey,
+  shortTokens,
   span,
   toolName,
   usageItems,

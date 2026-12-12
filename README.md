@@ -42,7 +42,7 @@
 
 ```
 Claude 5h █████▍░░░░ 54% 2時12分後重置  7d ████▎░░░░░ 43% 4天22時後重置  Fable 7d ███▊░░░░░░ 38% │ Codex 7d ███▌░░░░░░ 35%
-ctx ███▍░░░░░░ 34% · $3.42 │ session 5：執行中 3 · 閒置 2 · 停滯 0
+ctx ███▍░░░░░░ 34% /400k · $3.42 │ session 5：執行中 3 · 閒置 2 · 停滯 0
 1:○ 甲專案  2:● 乙專案  3:○ 丙專案  4:● 丁專案  5:● 戊專案
 ```
 
@@ -54,7 +54,7 @@ ctx ███▍░░░░░░ 34% · $3.42 │ session 5：執行中 3 · �
 - **停滯**：執行中，但超過門檻（預設 10 分鐘，可在 `/config` 調整）沒有新紀錄。
 - **預估剩餘時間**：有待辦清單時，依「已耗時 ÷ 已完成 × 未完成」估算；沒有清單顯示「無計畫」。沒有清單但有工作流程在跑時，進度改看代理的完成數。
 - **名稱與標題**：Claude 取自紀錄檔裡 Claude Code 自己產生的標題，`/rename` 取過名字的以自訂名稱為準；在 VS Code 終端機裡的 session，名稱用終端機分頁名稱（需要 VS Code 擴充）。Codex 取自 `~/.codex/session_index.jsonl` 的 thread 名稱。agy 取自對話摘要資料庫的標題。
-- **context 比例**：最後一次請求的輸入 token（含快取）除以視窗大小，與官方狀態列同一算法；剛 `/compact` 完、下一次請求之前留白。agy 找不到可靠的 context 上限，只顯示最後一次模型回應的輸入 token 數（`input_tokens`＋`cache_read_tokens`，例如 `182k`），不顯示比例。
+- **context 比例**：最後一次請求的輸入 token（含快取）除以上限，旁邊標上限（例：`84% /400k`）；上限是自動壓縮門檻，沒開自動壓縮時是模型上限，與官方狀態列的 `used_percentage` 同一個基準。狀態列輸入只給模型上限、沒給門檻，所以由同一份輸入的 token 數 ÷ 比例反推：比例是整數，一次只能算出一個區間，同一個 session 多次回報取交集，區間夠窄（比例約 10% 以上）才定出上限，取區間內最整的數；還推不出來時只顯示比例。總覽與 VS Code 側欄用同一個上限，欄寬不夠時上限寫在面板下方說明。剛 `/compact` 完、下一次請求之前留白。agy 找不到可靠的 context 上限，只顯示最後一次模型回應的輸入 token 數（`input_tokens`＋`cache_read_tokens`，例如 `182k`），不顯示比例。
 - **agy 的回合**：讀對話的步驟紀錄 `brain/<對話 id>/.system_generated/logs/transcript.jsonl`（一列一個步驟），只取步驟編號、種類、狀態、時間、token 數與工具呼叫的筆數。種類是 `USER_INPUT` 的步驟開始一回合，其他步驟依步驟編號歸到它前面最近的使用者輸入（步驟偶爾不照編號順序寫入）。呼叫數＝模型回應（`PLANNER_RESPONSE`）的次數；工具次數＝這些回應裡的工具呼叫筆數；回合裡有 `ERROR_MESSAGE` 步驟標為錯誤。最後一回合是否執行中看對話摘要資料庫的 `status`。只在面板（`/session-board`、`/turn-timeline`）解析，狀態列不讀步驟紀錄。
 - **用量**：每個 session 只知道自己最近一次回應時的數字，閒置 session 的狀態列仍會一直重畫舊數字。本工具記住每個 session 上次回報的值，值有變才代表剛收到新回應並採用，比原本低也照用（例如用了清除券之後）；值沒變的不採用。Codex 的額度從最近修改的紀錄檔讀，VS Code、子代理裡的 Codex 也算。Fable 這類模型專屬額度，由背景定期執行官方 `/usage` 取得（見免責聲明第 4 點）。
 - **讀取紀錄**：分段讀到檔尾也算完整（行數取聯集）；Grep／Glob 只有搜尋條件，只計次數；Bash／PowerShell 是從指令文字推測，腳本裡讀的檔看不到，也可能多列。讀過不等於讀懂，只表示內容進過 context。
@@ -161,7 +161,7 @@ code --install-extension <上一步印出的 .vsix 路徑>
 會寫入（全部在 `~/.claude/haley-cockpit/`）：
 
 - `usage.json`、`usage_history.jsonl`：用量快取與走勢樣本（保留 8 天）
-- `ctx/<session>.json`：各 Claude session 的狀態列回報的 context 比例與花費（每個 session 一個小檔，可隨時刪除）
+- `ctx/<session>.json`：各 Claude session 的狀態列回報的 context 比例、上限（自動壓縮門檻或模型上限）與花費（每個 session 一個小檔，可隨時刪除）
 - `terminals/terminals-<程序編號>.json`：VS Code 擴充回報的終端機名稱（每個 VS Code 視窗一份，關閉視窗時刪除）
 - `cache/`：紀錄檔的增量解析結果（數字、待辦文字、讀寫過的檔案路徑、工作流程代理的進度；agy 日誌的程序編號、對話 id、工作區路徑；agy 步驟紀錄的各回合時間與數字）
 - `switch-request.json`、`switch-ack.json`：和 VS Code 擴充交換的切換請求與回覆

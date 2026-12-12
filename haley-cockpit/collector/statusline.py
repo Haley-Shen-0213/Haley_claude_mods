@@ -126,11 +126,24 @@ def line_usage(snap, now_ts, cols):
     return text
 
 
-def line_session(data, counts, cols):
+def short_tokens(n):
+    """token 數的 k／M 簡寫：400000 → 400k、1000000 → 1M、1500000 → 1.5M。"""
+    n = float(n)
+    if round(n / 1000) >= 1000:
+        return f"{n / 1e6:.1f}".rstrip("0").rstrip(".") + "M"
+    if n >= 1000:
+        return f"{round(n / 1000)}k"
+    return f"{n:.0f}"
+
+
+def line_session(data, counts, cols, limit=None):
+    """第 2 行：ctx 比例（Claude Code 給的 used_percentage，分母是自動壓縮門檻，沒開時是模型上限）與上限 /<k|M>、花費、session 計數。
+    limit 是 usage.record_session_ctx 反推的上限；還推不出來（例如比例太低）時不標。"""
     parts = []
     ctx = (data.get("context_window") or {}).get("used_percentage")
     if ctx is not None:
-        parts.append(f"ctx {bar(float(ctx), 10 if cols >= 110 else 6)} {color_of(float(ctx))}{float(ctx):.0f}%{RESET}")
+        cap = f" {DIM}/{short_tokens(limit)}{RESET}" if limit else ""
+        parts.append(f"ctx {bar(float(ctx), 10 if cols >= 110 else 6)} {color_of(float(ctx))}{float(ctx):.0f}%{RESET}{cap}")
     cost = (data.get("cost") or {}).get("total_cost_usd")
     if cost is not None:
         parts.append(f"${float(cost):.2f}")
@@ -178,14 +191,14 @@ def main():
             f.write(raw)
     # 不論畫面顯示哪幾行都要回報：其他 session、mod 面板與 VS Code 擴充都靠這兩份資料
     usage.record_claude(data.get("rate_limits"), f"sl:{data.get('session_id') or ''}")
-    usage.record_session_ctx(data)
+    ctx_doc = usage.record_session_ctx(data) or {}
     result = board.collect(detail=False, refresh_usage=True)
     cols = int(os.environ.get("COLUMNS") or 120)
     now_ts = result["now"]
     # --hide-usage：帳號用量改由 VS Code 狀態列顯示時，終端機只留第 2 行
     if "--hide-usage" not in args:
         print(line_usage(result["usage"], now_ts, cols))
-    print(line_session(data, result["counts"], cols))
+    print(line_session(data, result["counts"], cols, ctx_doc.get("limit")))
     if "--list" in args:
         print(line_list(result["sessions"], data.get("session_id"), cols))
 

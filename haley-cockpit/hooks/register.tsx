@@ -311,6 +311,13 @@ const STATE_LABEL: Record<string, [string, Color]> = {
   unknown: ['? 未對應', 'warning'],
 }
 
+/** ctx 上限的 k／M 簡寫（和狀態列同一套）：400000 → 400k、1000000 → 1M、1500000 → 1.5M。 */
+function shortTokens(n: number): string {
+  if (Math.round(n / 1000) >= 1000) return `${(n / 1e6).toFixed(1).replace(/\.0$/, '')}M`
+  if (n >= 1000) return `${Math.round(n / 1000)}k`
+  return String(Math.round(n))
+}
+
 function windowLabel(minutes: number | null | undefined): string {
   if (minutes === 300) return '5 小時'
   if (minutes === 10080) return '7 天'
@@ -537,9 +544,11 @@ export const register: Register = (on, options) => {
     const codex = b.usage.codex
     const sp = b.sparks
     // 欄寬：狀態、工具、名稱、進度、ctx、本回合、最後動作固定，任務吃剩下的；太窄時先拿掉工具、ctx 與本回合
+    // ctx 比例以自動壓縮門檻為準（沒開時是模型上限），130 欄以上在比例後面標上限（84% /400k）；放不下時上限寫在下方說明
     const hot = 3 // plain Button 前面的「1: 」
     const narrow = cols < 110
-    const W = { state: 9, tool: narrow ? 0 : 7, name: narrow ? 16 : 20, progress: 26, ctx: narrow ? 0 : 6, turn: narrow ? 0 : 10, last: 14 }
+    const ctxCap = cols >= 130
+    const W = { state: 9, tool: narrow ? 0 : 7, name: narrow ? 16 : 20, progress: 26, ctx: narrow ? 0 : ctxCap ? 11 : 6, turn: narrow ? 0 : 10, last: 14 }
     const fixed = W.state + W.tool + W.name + W.progress + W.ctx + W.turn + W.last + hot + 1
     const taskW = Math.max(10, cols - fixed)
     const header = (
@@ -570,7 +579,9 @@ export const register: Register = (on, options) => {
         : wf ? `代理 ${wf.done}/${wf.total}` + (wfEta !== null ? ` ≈${span(wfEta)}` : '')
         : '無計畫')
       // agy 沒有可靠的 context 上限：只有 token 數（例如 182k），不顯示比例
-      const ctx = s.ctx && s.ctx.pct !== null ? `${Math.round(s.ctx.pct)}%` : s.ctx?.tokens ? `${Math.round(s.ctx.tokens / 1000)}k` : ''
+      const ctx = s.ctx && s.ctx.pct !== null
+        ? `${Math.round(s.ctx.pct)}%` + (ctxCap && s.ctx.size ? ` /${shortTokens(s.ctx.size)}` : '')
+        : s.ctx?.tokens ? `${Math.round(s.ctx.tokens / 1000)}k` : ''
       const turn = (s.state === 'running' || s.state === 'stalled') && s.turn ? span(s.turn.seconds) : ''
       const lastAgo = s.lastActivity ? ago(now - s.lastActivity) : '—'
       const last = s.pendingTools.length > 0 && (s.state === 'running' || s.state === 'stalled')
@@ -596,6 +607,9 @@ export const register: Register = (on, options) => {
       )
     })
     const c = b.counts
+    // ctx 欄沒有位置標上限時（或欄位被拿掉時），把本頁出現的上限寫進下方說明
+    const caps = [...new Set(b.sessions.flatMap(s => (s.ctx && s.ctx.pct !== null && s.ctx.size ? [shortTokens(s.ctx.size)] : [])))]
+    const ctxNote = 'ctx 比例以自動壓縮門檻為準（沒開自動壓縮時是模型上限）' + (!ctxCap && caps.length > 0 ? `；上限 ${caps.join('、')}` : '') + '。'
     return (
       <Box flexDirection="column">
         <Text weight="bold">帳號用量</Text>
@@ -620,6 +634,7 @@ export const register: Register = (on, options) => {
         {b.sessions.length === 0 ? <Text dimColor>沒有存活的 session</Text> : null}
         <Text> </Text>
         <Text dimColor>點一列（或按面板內的 1～9、或輸入 /go 編號）切到該 session 的終端機。▶ 是本視窗；! 表示上一回合以錯誤結束。</Text>
+        <Text dimColor>{ctxNote}</Text>
         {load.error ? <Text color="warning">{`最近一次更新失敗：${load.error}`}</Text> : null}
         {notice ? <Text color="suggestion">{notice}</Text> : null}
       </Box>

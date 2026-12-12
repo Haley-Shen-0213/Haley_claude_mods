@@ -52,9 +52,18 @@ export type CockpitSession = {
   terminal?: string
   terminalIndex?: number | null
   window?: string
-  /** context 使用比例：Claude 取自該 session 紀錄檔最後一次請求，Codex 取自 rollout 的 token 事件；
+  /** context 使用比例：Claude 取自該 session 紀錄檔最後一次請求，Codex 取自 rollout 的 token 事件（Codex 只有 pct、at）；
    * agy 沒有可靠的上限，只有 tokens（最後一次模型回應的輸入 token），pct 是 null、沒有 size */
-  ctx?: { pct: number | null; at: number | null; tokens?: number; size?: number } | null
+  ctx?: {
+    pct: number | null
+    at: number | null
+    /** 最後一次請求的輸入 token（含快取） */
+    tokens?: number
+    /** 比例的分母（上限）：自動壓縮門檻，沒開自動壓縮時是模型上限；由狀態列反推，還推不出來時沒有（舊快取時是模型上限） */
+    size?: number
+    /** 模型上限（狀態列的 context_window_size） */
+    window?: number | null
+  } | null
 }
 
 /** 不在終端機裡的 session（例如 VS Code 的 Claude 面板在背景開的）：不列進總覽，只告知有幾個 */
