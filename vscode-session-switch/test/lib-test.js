@@ -1,6 +1,6 @@
 // 路徑： test\lib-test.js
 // lib.js 的單元測試（不需安裝任何套件）：名稱清理、session 與終端機配對與排序、進度條種類（待辦清單／工作流程）、狀態列文字（含 Fable）、
-// 面板 HTML 跳脫、Windows Terminal 切換的脈絡與結果說明、找收集程式、agy 列的顯示、agy 帳號額度的顯示。用法：node test/lib-test.js
+// 面板 HTML 跳脫、Windows Terminal 切換的脈絡與結果說明、找收集程式、agy 列的顯示。用法：node test/lib-test.js
 'use strict'
 const assert = require('assert')
 const fs = require('fs')
