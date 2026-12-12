@@ -1,0 +1,103 @@
+# 開發流程自動測試：依共用母版調整成本專案（Haley_claude_mods）。
+# PR 上的每一次執行，跑完會由 report 工作自動在 PR 留一則「Actions 結果」。
+# 調整測試步驟時保留 id: pytest 與 summary 輸出，留言才會有測試摘要。
+#
+# 與母版不同的地方：
+# - 測試工作改用 windows-latest：收集程式的 test_switch_terminal.py 需要 Windows PowerShell 5.1，
+#   在 Linux 上會整組跳過（unittest.skipUnless），所以用 Windows runner 才真的跑得到。
+# - 本專案沒有 requirements.txt、pyproject.toml，收集程式只用 Python 標準函式庫；
+#   vscode-session-switch 沒有 npm 相依（package.json 沒有 dependencies），所以不需要安裝套件步驟。
+# - 測試指令不是 pytest：unittest 與兩支 node 測試，最後把摘要寫進 $GITHUB_OUTPUT 的 summary。
+# - 不在 Actions 執行 `claude plugin validate haley-cockpit`、`claude plugin test haley-cockpit`：
+#   這兩個指令需要安裝並登入 Claude Code，runner 上沒有，也不該放登入憑證；
+#   這兩項由開發者在本機執行（README「開發與測試」一節）。
+name: test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    outputs:
+      summary: ${{ steps.pytest.outputs.summary }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: 語法檢查
+        run: python -m compileall -q .
+
+      - name: 測試
+        id: pytest
+        shell: bash
+        run: |
+          # 三組測試都跑完再判定，一次看到全部失敗的項目
+          fail=0
+
+          python -X utf8 -B -m unittest discover -s haley-cockpit/collector/tests -v 2>&1 | tee unittest.log
+          code=${PIPESTATUS[0]}
+          if [ "$code" -ne 0 ]; then fail=1; fi
+
+          node vscode-session-switch/test/lib-test.js 2>&1 | tee lib-test.log
+          code=${PIPESTATUS[0]}
+          if [ "$code" -ne 0 ]; then fail=1; fi
+
+          node vscode-session-switch/test/run-test.js 2>&1 | tee run-test.log
+          code=${PIPESTATUS[0]}
+          if [ "$code" -ne 0 ]; then fail=1; fi
+
+          ran=$(grep -E '^Ran [0-9]+ tests? in' unittest.log | tail -n 1 | tr -d '\r')
+          ut=$(grep -E '^(OK|FAILED)' unittest.log | tail -n 1 | tr -d '\r')
+          lib=$(tail -n 1 lib-test.log | tr -d '\r')
+          run=$(tail -n 1 run-test.log | tr -d '\r')
+          echo "summary=unittest：${ran} ${ut}；lib-test：${lib}；run-test：${run}" >> "$GITHUB_OUTPUT"
+          exit "$fail"
+
+  # 在 PR 留一則 Actions 結果，給主代理與 F／A 當證據；main PR 內文不用再手填。
+  report:
+    needs: test
+    if: always() && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      - name: 在 PR 留言 Actions 結果
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RESULT: ${{ needs.test.result }}
+          SUMMARY: ${{ needs.test.outputs.summary }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          case "$RESULT" in
+            success) word="成功" ;;
+            failure) word="失敗" ;;
+            cancelled) word="取消" ;;
+            *) word="$RESULT" ;;
+          esac
+          if [ -z "$SUMMARY" ]; then SUMMARY="未執行（前面的步驟失敗或沒有輸出）"; fi
+          {
+            printf 'Actions 結果：%s\n' "$word"
+            printf '受驗 head：%s\n' "$HEAD_SHA"
+            printf 'run：%s（第 %s 次嘗試）\n' "$RUN_URL" "$ATTEMPT"
+            printf '測試：%s\n' "$SUMMARY"
+            printf '\n本則由 test.yml 自動產生。F／A 以受驗 head 相同的那一則為準。\n'
+          } > comment.md
+          gh pr comment "$PR" --repo "$REPO" --body-file comment.md
