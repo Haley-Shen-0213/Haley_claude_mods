@@ -1,5 +1,5 @@
 // 路徑： tests\register.test.ts
-// haley-cockpit 行為測試（claude plugin test）：總覽面板（進度、Fable 用量、點一列切換）、/go、/cockpit、
+// haley-cockpit 行為測試（claude plugin test）：總覽面板（進度、Fable 用量、ctx 比例與上限、點一列切換）、/go、/cockpit、
 // 代理面板的工作流程、讀取紀錄、專案檔案樹、worktree 解析、子代理檢視。
 // 收集器（Python）、切換程式（PowerShell）與檔案系統都用掛鉤假造：測試環境沒有 fs、process，引擎底下沒人回答的呼叫會直接丟錯。
 // $ 上的呼叫在掛鉤裡以 { value } 回答（OpEventResult）。
@@ -41,7 +41,7 @@ const BOARD = {
       title: '整理文件', state: 'running', since: NOW_S - 300, lastActivity: NOW_S - 5, pendingTools: ['Bash'],
       lastError: false, startedAt: NOW_S - 3600, plan: { done: 2, total: 5, current: '寫測試', startedAt: NOW_S - 600, eta: 900 },
       turnCount: 3, turn: { startedAt: NOW_S - 300, seconds: 300, calls: 4, outputTokens: 1200, tools: 6 },
-      terminal: 'Alpha 中控台', terminalIndex: 1, window: 'workspace', ctx: { pct: 62, at: NOW_S - 30 },
+      terminal: 'Alpha 中控台', terminalIndex: 1, window: 'workspace', ctx: { pct: 62, at: NOW_S - 30, tokens: 248000, size: 400000 },
     },
     {
       no: 2, host: 'vscode', tabTitles: ['審查'],
@@ -327,6 +327,26 @@ test('總覽面板：沒有待辦清單時進度條改用工作流程的完成�
   expect(await ui.find({ type: 'Text', text: /Fable 7 天/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /37%/ })).toBeDefined()
   await ui.unmount()
+})
+
+test('總覽面板 ctx 欄：比例以自動壓縮門檻為準並標上限；欄寬不夠時上限寫在下方說明', async ($, on) => {
+  const calls = newCalls()
+  world(on, calls)
+  await $.command.run(cmd('session-board'))
+  const wide = await $.ui.mount({ plugin: 'haley-cockpit', surface: 'terminal', component: 'Pane', requestId: 'session-board', props: paneProps('Session 總覽') })
+  expect(await wide.find({ type: 'Text', text: /62% \/400k/ })).toBeDefined()
+  expect(await wide.find({ type: 'Text', text: /ctx 比例以自動壓縮門檻為準/ })).toBeDefined()
+  expect(width(textOf(await wide.find({ key: 'row:claude:111' }))) + 3).toBeLessThanOrEqual(140)
+  await wide.unmount()
+  const mid = await $.ui.mount({
+    plugin: 'haley-cockpit', surface: 'terminal', component: 'Pane', requestId: 'session-board',
+    props: { ...paneProps('Session 總覽'), bodyColumns: 120 },
+  })
+  expect(await mid.find({ type: 'Text', text: /62% \/400k/ })).toBeUndefined()
+  expect(await mid.find({ type: 'Text', text: /62%/ })).toBeDefined()
+  expect(await mid.find({ type: 'Text', text: /；上限 400k。/ })).toBeDefined()
+  expect(width(textOf(await mid.find({ key: 'row:claude:111' }))) + 3).toBeLessThanOrEqual(120)
+  await mid.unmount()
 })
 
 test('點 Windows Terminal 裡的一列：把脈絡寫成檔交給切換程式，並顯示結果', async ($, on) => {

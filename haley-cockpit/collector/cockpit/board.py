@@ -41,20 +41,24 @@ def attach_terminals(rows, names):
 
 def attach_claude_ctx(rows):
     """Claude 的 context 比例。官方狀態列對閒置的 session 常回報 0%（實測：花費上百美元的 session 也是 0%），
-    所以以紀錄檔最後一次請求的輸入 token 數為準，除以狀態列回報的視窗大小（只有 Claude Code 知道，依模型而異）；
-    紀錄檔沒有數字時（例如剛壓縮完），只有執行中的 session 才採用狀態列的即時值，閒置的不顯示。"""
+    所以以紀錄檔最後一次請求的輸入 token 數為準，除以狀態列回報的上限：自動壓縮門檻，沒開自動壓縮時是模型上限
+    （usage.record_session_ctx 由狀態列輸入反推，和狀態列的比例同一個基準）。輸出的 ctx.size 就是這個上限，window 是模型上限。
+    舊的快取沒有 limit 欄位時，照舊用模型上限。紀錄檔沒有數字時（例如剛壓縮完），只有執行中的 session 才採用狀態列的即時值，閒置的不顯示。"""
     for r in rows:
         tokens = r.pop("ctxTokens", None)
         if r.get("tool") != "claude" or not r.get("id"):
             continue
         doc = common.read_json(os.path.join(common.CTX_DIR, f"{r['id']}.json"))
         doc = doc if isinstance(doc, dict) else {}
-        size = doc.get("size")
-        if tokens and size:
-            r["ctx"] = {"pct": round(min(100.0, 100.0 * tokens / size), 1), "at": r.get("lastActivity"),
-                        "tokens": tokens, "size": size}
+        window = doc.get("size")
+        limit = doc.get("limit") or window
+        if tokens and limit:
+            r["ctx"] = {"pct": round(min(100.0, 100.0 * tokens / limit), 1), "at": r.get("lastActivity"),
+                        "tokens": tokens, "size": limit, "window": window}
         elif doc.get("pct") is not None and r.get("state") in ("running", "stalled"):
             r["ctx"] = {"pct": doc.get("pct"), "at": doc.get("at")}
+            if doc.get("limit"):
+                r["ctx"].update({"size": doc["limit"], "window": window})
 
 
 def tab_titles(r):

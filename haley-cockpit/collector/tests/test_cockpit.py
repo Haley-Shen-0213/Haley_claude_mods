@@ -165,12 +165,77 @@ class ContextPercent(unittest.TestCase):
         common.write_json_atomic(os.path.join(common.CTX_DIR, f"{sid}.json"), doc)
 
     def test_tokens_over_reported_window(self):
-        """以紀錄檔的 token 數，除以狀態列回報的視窗大小。"""
+        """舊快取（沒有 limit 欄位）：照舊以紀錄檔的 token 數除以狀態列回報的視窗大小，不報錯。"""
         self._ctx_file("aaaaaaaa-1", pct=0.0, size=1000000)
         rows = [{"tool": "claude", "id": "aaaaaaaa-1", "state": "idle", "ctxTokens": 250000, "lastActivity": 1.0}]
         board.attach_claude_ctx(rows)
         self.assertEqual(rows[0]["ctx"]["pct"], 25.0)
+        self.assertEqual(rows[0]["ctx"]["size"], 1000000)
         self.assertNotIn("ctxTokens", rows[0])
+
+    @staticmethod
+    def _sl(sid, pct, tokens=None, size=1000000, total=None):
+        """狀態列輸入的 context_window（虛構 session）：current_usage 拆成三項，或只有 total_input_tokens。"""
+        cw = {"used_percentage": pct, "context_window_size": size}
+        if tokens is not None:
+            cw["current_usage"] = {"input_tokens": 3, "cache_creation_input_tokens": 1000, "cache_read_input_tokens": tokens - 1003,
+                                   "output_tokens": 50}
+        if total is not None:
+            cw["total_input_tokens"] = total
+        return {"session_id": sid, "context_window": cw}
+
+    def test_threshold_limit_matches_statusline(self):
+        """有自動壓縮門檻：狀態列 84%＝333,886 ÷ 門檻，反推出 400k 寫進快取；總覽用同一個上限，比例與狀態列一致（D3 A）。"""
+        doc = usage.record_session_ctx(self._sl("bbbbbbbb-1", 84, tokens=333886))
+        self.assertEqual((doc["limit"], doc["size"]), (400000, 1000000))
+        saved = common.read_json(os.path.join(common.CTX_DIR, "bbbbbbbb-1.json"))
+        self.assertEqual(saved["limit"], 400000)
+        rows = [{"tool": "claude", "id": "bbbbbbbb-1", "state": "idle", "ctxTokens": 333886, "lastActivity": 1.0}]
+        board.attach_claude_ctx(rows)
+        self.assertEqual(rows[0]["ctx"]["pct"], 83.5)
+        self.assertEqual(round(rows[0]["ctx"]["pct"]), 84)
+        self.assertEqual((rows[0]["ctx"]["size"], rows[0]["ctx"]["window"]), (400000, 1000000))
+
+    def test_other_threshold_from_total_input_tokens(self):
+        """門檻不是寫死的：200k 的 session 也反推得出來；沒有 current_usage 時改用 total_input_tokens。"""
+        doc = usage.record_session_ctx(self._sl("bbbbbbbb-2", 83, total=166555))
+        self.assertEqual(doc["limit"], 200000)
+
+    def test_no_threshold_uses_model_window(self):
+        """沒開自動壓縮：比例的分母就是模型上限，上限標 1M。"""
+        doc = usage.record_session_ctx(self._sl("bbbbbbbb-3", 25, tokens=250000))
+        self.assertEqual(doc["limit"], 1000000)
+        rows = [{"tool": "claude", "id": "bbbbbbbb-3", "state": "idle", "ctxTokens": 250000, "lastActivity": 1.0}]
+        board.attach_claude_ctx(rows)
+        self.assertEqual((rows[0]["ctx"]["pct"], rows[0]["ctx"]["size"]), (25.0, 1000000))
+
+    def test_low_percent_waits_then_keeps_limit(self):
+        """比例太低（區間太寬）先不定上限；之後比例夠高定出 400k；再回到低比例（例如剛壓縮完）沿用，不被拉走。"""
+        self.assertIsNone(usage.record_session_ctx(self._sl("bbbbbbbb-4", 3, tokens=12000))["limit"])
+        self.assertEqual(usage.record_session_ctx(self._sl("bbbbbbbb-4", 50, tokens=200000))["limit"], 400000)
+        self.assertEqual(usage.record_session_ctx(self._sl("bbbbbbbb-4", 2, tokens=7000))["limit"], 400000)
+
+    def test_model_change_and_bad_sample(self):
+        """換模型（模型上限變了）不沿用舊上限；token 和比例對不上（算出來比模型上限還大）的那次不採用。"""
+        self.assertEqual(usage.record_session_ctx(self._sl("bbbbbbbb-5", 80, tokens=160000, size=1000000))["limit"], 200000)
+        self.assertIsNone(usage.record_session_ctx(self._sl("bbbbbbbb-5", 4, tokens=8000, size=200000))["limit"])
+        self.assertIsNone(usage.record_session_ctx(self._sl("bbbbbbbb-6", 10, tokens=150000, size=1000000))["limit"])
+
+    def test_nice_limit_and_short_text(self):
+        """區間內取最整的數；區間太寬不猜；k／M 簡寫。"""
+        self.assertEqual(usage.nice_limit(396488, 404040), 400000)
+        self.assertEqual(usage.nice_limit(990000, 1010000, 1000000), 1000000)
+        self.assertEqual(usage.nice_limit(161000, 163000), 162000)
+        self.assertIsNone(usage.nice_limit(300000, 500000))
+        self.assertEqual([statusline.short_tokens(n) for n in (400000, 1000000, 1500000, 166000, 999600, 512)],
+                         ["400k", "1M", "1.5M", "166k", "1M", "512"])
+
+    def test_statusline_shows_limit(self):
+        """狀態列第 2 行：ctx <進度條> 84% /400k；還推不出上限時不標。"""
+        data = {"context_window": {"used_percentage": 84}}
+        plain = statusline._ANSI.sub("", statusline.line_session(data, {"running": 1}, 120, 400000))
+        self.assertRegex(plain, r"^ctx \S+ 84% /400k")
+        self.assertNotIn("/", statusline._ANSI.sub("", statusline.line_session(data, {"running": 1}, 120)).split("│")[0])
 
     def test_idle_without_tokens_hides_statusline_zero(self):
         """閒置、紀錄檔又沒有數字（剛壓縮完）時，不顯示狀態列回報的 0%。"""
@@ -185,6 +250,12 @@ class ContextPercent(unittest.TestCase):
         rows = [{"tool": "claude", "id": "aaaaaaaa-3", "state": "running", "ctxTokens": None}]
         board.attach_claude_ctx(rows)
         self.assertEqual(rows[0]["ctx"]["pct"], 40.0)
+        self.assertNotIn("size", rows[0]["ctx"])
+        # 快取有上限時一併帶上，比例本來就是狀態列以門檻算的
+        self._ctx_file("aaaaaaaa-3", pct=40.0, size=1000000, limit=400000)
+        rows = [{"tool": "claude", "id": "aaaaaaaa-3", "state": "running", "ctxTokens": None}]
+        board.attach_claude_ctx(rows)
+        self.assertEqual((rows[0]["ctx"]["pct"], rows[0]["ctx"]["size"]), (40.0, 400000))
 
     def test_unknown_window_is_not_guessed(self):
         """沒有視窗大小就不猜（猜錯會差 5 倍）。"""
