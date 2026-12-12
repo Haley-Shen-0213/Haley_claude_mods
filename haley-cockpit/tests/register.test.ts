@@ -1,5 +1,5 @@
 // 路徑： tests\register.test.ts
-// haley-cockpit 行為測試（claude plugin test）：總覽面板（進度、Fable 用量、點一列切換、agy 列的標籤）、/go、/cockpit、
+// haley-cockpit 行為測試（claude plugin test）：總覽面板（進度、Fable 用量、點一列切換、agy 列的標籤與 ctx）、/go、/turn-timeline 編號、/cockpit、
 // 代理面板的工作流程、讀取紀錄、專案檔案樹、worktree 解析、子代理檢視。
 // 收集器（Python）、切換程式（PowerShell）與檔案系統都用掛鉤假造：測試環境沒有 fs、process，引擎底下沒人回答的呼叫會直接丟錯。
 // $ 上的呼叫在掛鉤裡以 { value } 回答（OpEventResult）。
@@ -143,6 +143,8 @@ type Calls = {
   board?: unknown
   /** 假的 `skills` 子命令輸出；沒給就用 SKILLS */
   skills?: unknown
+  /** 假的 `turns` 子命令輸出；沒給就是沒有回合 */
+  turns?: unknown
 }
 
 function newCalls(): Calls {
@@ -280,7 +282,7 @@ function world(on: On, calls: Calls): void {
     if (e.argv.includes('reads')) return ran(0, JSON.stringify(READS))
     if (e.argv.includes('skills')) return ran(0, JSON.stringify(calls.skills ?? SKILLS))
     if (e.argv.includes('version')) return ran(0, JSON.stringify({ ...calls.version, checkedNow: e.argv.includes('--check') }))
-    if (e.argv.includes('turns')) return ran(0, JSON.stringify({ now: NOW_S, tzOffset: 28800, turns: [] }))
+    if (e.argv.includes('turns')) return ran(0, JSON.stringify(calls.turns ?? { now: NOW_S, tzOffset: 28800, turns: [] }))
     if (e.argv[0] === 'git') return ran(0, PORCELAIN)
     if (e.argv[0] === 'powershell') return ran(0, calls.ps)
     return ran(1, '', 'unexpected call')
@@ -427,6 +429,58 @@ test('agy 的 session：窄版前綴 AG、寬版工具欄 agy、/go 清單寫 ag
   const req = JSON.parse(calls.writes.find(w => w.path.endsWith('switch-request.json'))?.text ?? '{}')
   expect(req.tool).toBe('agy')
   expect(req.pids).toEqual([1234, 1235, 333])
+})
+
+test('agy 的 ctx 沒有上限：只顯示 token 數，不顯示比例', async ($, on) => {
+  const calls = newCalls()
+  world(on, calls)
+  calls.board = { ...BOARD, sessions: [...BOARD.sessions, { ...AGY_ROW, turnCount: 4, ctx: { pct: null, at: NOW_S - 4, tokens: 182400 } }] }
+  await $.command.run(cmd('session-board'))
+  const ui = await $.ui.mount({ plugin: 'haley-cockpit', surface: 'terminal', component: 'Pane', requestId: 'session-board', props: paneProps('Session 總覽') })
+  expect(await ui.find({ type: 'Text', text: /^182k\s*$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /62%/ })).toBeDefined()
+  await ui.unmount()
+})
+
+/** 虛構的 agy 回合（cockpit_cli.py turns --tool agy 的輸出形狀） */
+const AGY_TURNS = {
+  now: NOW_S, tzOffset: 28800, tool: 'agy',
+  turns: [
+    { index: 1, start: NOW_S - 900, seconds: 120, calls: 3, steps: 7, outputTokens: 2400, inputTokens: 90000, tools: 4, interrupted: false, error: false, queued: false, running: false },
+    { index: 2, start: NOW_S - 75, seconds: 75, calls: 1, steps: 2, outputTokens: 300, inputTokens: 40000, tools: 1, interrupted: false, error: false, queued: false, running: true },
+  ],
+}
+
+test('/turn-timeline 編號：agy 帶 --tool agy 與對話 id、Claude 帶 session id；Codex 與沒有的編號說明原因；不帶編號回到本 session', async ($, on) => {
+  const calls = newCalls()
+  world(on, calls)
+  calls.board = { ...BOARD, sessions: [...BOARD.sessions, AGY_ROW] }
+  calls.turns = AGY_TURNS
+  const turnArgv = () => calls.argv.filter(a => a.includes('turns')).pop() ?? []
+  const out = await $.command.run(cmd('turn-timeline', '5'))
+  expect(out.text ?? '').toContain('回合時間軸')
+  expect(turnArgv().slice(-5)).toEqual(['turns', '--tool', 'agy', '--session', 'conv-zeta'])
+  const ui = await $.ui.mount({ plugin: 'haley-cockpit', surface: 'terminal', component: 'Pane', requestId: 'turn-timeline', props: paneProps('回合時間軸') })
+  expect(await ui.find({ type: 'Text', text: /5\. 草稿審閱（agy）：2 回合/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /執行中/ })).toBeDefined()
+  await ui.unmount()
+
+  await $.command.run(cmd('turn-timeline', '3'))
+  expect(turnArgv().slice(-3)).toEqual(['turns', '--session', 'other'])
+  expect(turnArgv()).not.toContain('--tool')
+
+  expect((await $.command.run(cmd('turn-timeline', '2'))).text ?? '').toContain('Codex')
+  expect((await $.command.run(cmd('turn-timeline', '9'))).text ?? '').toContain('沒有編號 9')
+
+  calls.turns = undefined
+  await $.command.run(cmd('turn-timeline'))
+  expect(turnArgv().slice(-3)).toEqual(['turns', '--session', 'self-id'])
+  const own = await $.ui.mount({ plugin: 'haley-cockpit', surface: 'terminal', component: 'Pane', requestId: 'turn-timeline', props: paneProps('回合時間軸') })
+  expect(await own.find({ type: 'Text', text: /本 session：0 回合/ })).toBeDefined()
+  await own.unmount()
+  // 編號指到自己：等同本 session
+  await $.command.run(cmd('turn-timeline', '1'))
+  expect(turnArgv().slice(-3)).toEqual(['turns', '--session', 'self-id'])
 })
 
 const ALL_PANES = ['agent-board', 'edit-heatmap', 'file-tree', 'read-map', 'session-board', 'skill-board', 'turn-timeline', 'worktree-map']

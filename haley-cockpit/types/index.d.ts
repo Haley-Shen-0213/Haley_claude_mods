@@ -52,7 +52,8 @@ export type CockpitSession = {
   terminal?: string
   terminalIndex?: number | null
   window?: string
-  /** context 使用比例：Claude 取自該 session 紀錄檔最後一次請求，Codex 取自 rollout 的 token 事件 */
+  /** context 使用比例：Claude 取自該 session 紀錄檔最後一次請求，Codex 取自 rollout 的 token 事件；
+   * agy 沒有可靠的上限，只有 tokens（最後一次模型回應的輸入 token），pct 是 null、沒有 size */
   ctx?: { pct: number | null; at: number | null; tokens?: number; size?: number } | null
 }
 
@@ -101,8 +102,12 @@ export type CockpitTurn = {
   error: boolean
   queued: boolean
   running: boolean
+  /** 只有 agy：這一回合除了使用者輸入以外的步驟數 */
+  steps?: number
 }
-export type CockpitTurns = { now: number; tzOffset: number; turns: CockpitTurn[]; error?: string }
+export type CockpitTurns = { now: number; tzOffset: number; turns: CockpitTurn[]; tool?: 'agy'; error?: string }
+/** /turn-timeline 編號 指定的對象；label 是面板標題用的「編號. 名稱（工具）」 */
+export type CockpitTurnsTarget = { tool: 'claude' | 'agy'; id: string; label: string }
 
 export type CockpitWorktree = {
   path: string
@@ -191,6 +196,7 @@ declare module 'claude-code' {
       editsAll: boolean
       reads: CockpitLoad<CockpitReads>
       turns: CockpitLoad<CockpitTurns>
+      turnsTarget: CockpitTurnsTarget | null
       worktrees: CockpitLoad<CockpitWorktrees>
       agentTimes: Record<string, CockpitAgentTime>
       workflows: CockpitLoad<CockpitAgentsData>

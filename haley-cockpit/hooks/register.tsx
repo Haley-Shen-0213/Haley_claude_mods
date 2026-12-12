@@ -12,6 +12,7 @@ import type {
   CockpitLoad,
   CockpitSession,
   CockpitTurns,
+  CockpitTurnsTarget,
   CockpitWindow,
   CockpitWorktree,
   CockpitWorktrees,
@@ -64,6 +65,8 @@ const boardState = atom({ plugin: 'haley-cockpit', key: 'board' } as const, EMPT
 const editsState = atom({ plugin: 'haley-cockpit', key: 'edits' } as const, EMPTY as CockpitLoad<CockpitEdits>)
 const editsAll = atom({ plugin: 'haley-cockpit', key: 'editsAll' } as const, false)
 const turnsState = atom({ plugin: 'haley-cockpit', key: 'turns' } as const, EMPTY as CockpitLoad<CockpitTurns>)
+// /turn-timeline 編號：時間軸看哪個 session（Claude 或 agy）；null＝本 session
+const turnsTarget = atom({ plugin: 'haley-cockpit', key: 'turnsTarget' } as const, null as CockpitTurnsTarget | null)
 const worktreeState = atom({ plugin: 'haley-cockpit', key: 'worktrees' } as const, EMPTY as CockpitLoad<CockpitWorktrees>)
 const noticeState = atom({ plugin: 'haley-cockpit', key: 'notice' } as const, null as string | null)
 const configNotice = atom({ plugin: 'haley-cockpit', key: 'configNotice' } as const, null as string | null)
@@ -107,7 +110,10 @@ async function refreshEdits($: Dollar, options: PluginOptions): Promise<void> {
 }
 
 async function refreshTurns($: Dollar, options: PluginOptions): Promise<void> {
-  const args = ['turns', '--session', await $.session.id()]
+  const target = await read($, turnsTarget)
+  const args = !target ? ['turns', '--session', await $.session.id()]
+    : target.tool === 'agy' ? ['turns', '--tool', 'agy', '--session', target.id]
+    : ['turns', '--session', target.id]
   const r = await fetchOnce('turns', () => runCli<CockpitTurns>($, options, args))
   if (r) await update($, turnsState, merge(r, await $.clock.now()))
 }
@@ -321,7 +327,7 @@ export const register: Register = (on, options) => {
       { name: 'agent-board', description: '本 session 的子代理與工作流程派出的代理：階段、描述、狀態、已執行時間' },
       { name: 'edit-heatmap', description: '本 session 各檔案被 Edit／Write 成功修改的次數（從紀錄檔重建）' },
       { name: 'read-map', description: '本 session 讀了哪些檔案：開場自動載入、Read 涵蓋行數、Bash／PowerShell 推測（含子代理）' },
-      { name: 'turn-timeline', description: '本 session 每回合的耗時、輸出 token、API 呼叫與工具次數' },
+      { name: 'turn-timeline', description: '本 session 每回合的耗時、輸出 token、API 呼叫與工具次數；加編號（與 /go 相同）看該 Claude 或 agy session', argumentHint: '[編號]' },
       { name: 'worktree-map', description: '目前 repo 的 git worktree：路徑、分支、鎖定狀態' },
       { name: 'file-tree', description: '專案檔案樹：展開資料夾、點一下複製路徑（絕對或相對）' },
       { name: 'skill-board', description: '技能清單：使用者層與入口資料夾層的 skills，點一列看描述' },
@@ -345,11 +351,33 @@ export const register: Register = (on, options) => {
 
   const single: [string, PaneKey][] = [
     ['session-board', 'board'], ['agent-board', 'agents'], ['edit-heatmap', 'edits'], ['read-map', 'reads'],
-    ['turn-timeline', 'turns'], ['worktree-map', 'worktrees'], ['file-tree', 'tree'], ['skill-board', 'skills'],
+    ['worktree-map', 'worktrees'], ['file-tree', 'tree'], ['skill-board', 'skills'],
   ]
   for (const [command, key] of single) {
     on('command.run', { command }, async $ => ({ text: (await openPane($, key, options)).text }))
   }
+
+  // /turn-timeline：不帶參數看本 session；/turn-timeline 3 看編號 3（與 /go 同一套編號）的 Claude 或 agy session
+  on('command.run', { command: 'turn-timeline' }, async ($, e) => {
+    const arg = e.args.trim()
+    let target: CockpitTurnsTarget | null = null
+    if (arg) {
+      if (!/^\d+$/.test(arg)) return { text: '用法：/turn-timeline 看本 session；/turn-timeline 編號 看該 session（編號與 /go 相同）' }
+      const r = await runCli<CockpitBoard>($, options, ['board', '--stall-minutes', String(stallMinutes(options))])
+      if (!('data' in r)) return { text: `讀取 session 清單失敗：${r.error}` }
+      const s = r.data.sessions.find(x => x.no === Number(arg))
+      if (!s) return { text: `沒有編號 ${arg}；輸入 /go 看目前的編號。` }
+      if (s.tool === 'codex') return { text: `編號 ${arg} 是 Codex session：回合時間軸目前只支援 Claude 與 agy。` }
+      if (!s.id) return { text: `編號 ${arg} 還沒對應到對話，看不到回合。` }
+      if (!(s.tool === 'claude' && s.id === (await $.session.id()))) {
+        target = { tool: s.tool, id: s.id, label: `${s.no}. ${s.terminal || s.title || s.project}（${toolLabel(s.tool)}）` }
+      }
+    }
+    const before = await read($, turnsTarget)
+    if ((before?.id ?? null) !== (target?.id ?? null)) await update($, turnsState, () => EMPTY as CockpitLoad<CockpitTurns>) // 換了對象：不要先畫出上一個的回合
+    await update($, turnsTarget, () => target)
+    return { text: (await openPane($, 'turns', options)).text }
+  })
 
   on('command.run', { command: 'cockpit' }, async ($, e) => {
     if (/^(close|關閉)$/i.test(e.args.trim())) {
@@ -541,7 +569,8 @@ export const register: Register = (on, options) => {
         ? `${s.plan.done}/${s.plan.total}` + (s.plan.eta !== null ? ` ≈${span(s.plan.eta)}` : s.plan.done >= s.plan.total ? ' 完成' : '')
         : wf ? `代理 ${wf.done}/${wf.total}` + (wfEta !== null ? ` ≈${span(wfEta)}` : '')
         : '無計畫')
-      const ctx = s.ctx && s.ctx.pct !== null ? `${Math.round(s.ctx.pct)}%` : ''
+      // agy 沒有可靠的 context 上限：只有 token 數（例如 182k），不顯示比例
+      const ctx = s.ctx && s.ctx.pct !== null ? `${Math.round(s.ctx.pct)}%` : s.ctx?.tokens ? `${Math.round(s.ctx.tokens / 1000)}k` : ''
       const turn = (s.state === 'running' || s.state === 'stalled') && s.turn ? span(s.turn.seconds) : ''
       const lastAgo = s.lastActivity ? ago(now - s.lastActivity) : '—'
       const last = s.pendingTools.length > 0 && (s.state === 'running' || s.state === 'stalled')
@@ -654,6 +683,7 @@ export const register: Register = (on, options) => {
   on('ui.render', { component: 'Pane', requestId: 'turn-timeline' }, async ($, e) => {
     const { Box, Text, Button } = $.ui.resolve(e)
     const load = await read($, turnsState)
+    const target = await read($, turnsTarget)
     const cols = Math.max(40, e.props.bodyColumns)
     const d = load.data
     const toolbar = <Button key="refresh" hotkey="r" onPress={() => void refreshTurns($, options)}>重新整理</Button>
@@ -675,7 +705,8 @@ export const register: Register = (on, options) => {
     return (
       <Box flexDirection="column">
         {toolbar}
-        <Text dimColor>{`本 session：${turns.length} 回合，合計 ${span(totalS)}、輸出 ${count(totalOut)} token`}</Text>
+        <Text dimColor>{`${target ? target.label : '本 session'}：${turns.length} 回合，合計 ${span(totalS)}、輸出 ${count(totalOut)} token`}</Text>
+        {d.error ? <Text color="warning">{d.error}</Text> : null}
         <Text dimColor>{right('#', 3) + ' ' + fit('開始', 7) + fit('耗時', barW + 1) + right('時間', 12) + right('輸出', 9) + right('呼叫', 6) + right('工具', 6) + '  狀態'}</Text>
         {turns.slice(-Math.max(room, 30)).map(t => {
           const [filled] = bar((t.seconds / max) * 100, barW)

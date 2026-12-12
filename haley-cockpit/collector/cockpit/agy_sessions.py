@@ -18,6 +18,18 @@
 # 狀態：對話摘要資料庫（conversation_summaries.db，唯讀開啟）的 status 為 RUNNING 是執行中、IDLE 是閒置；
 # 執行中但 last_modified_time 超過停滯門檻沒有更新就是停滯。找不到 agy 資料夾、資料庫打不開或被鎖、欄位改名時，
 # 只略過 agy（回傳空清單），總覽照常輸出。
+#
+# 回合與 context：讀對話的步驟紀錄 brain\<id>\.system_generated\logs\transcript.jsonl（一列一個步驟）。
+# 同一資料夾的 transcript_full.jsonl 步驟數相同、只是內文沒截斷，用不到內文所以讀較小的 transcript.jsonl。
+# 每列只取 step_index、type、status、created_at、input_tokens、cache_read_tokens、output_tokens 與 tool_calls 的筆數；
+# content、thinking、error、tool_calls 的內容都不取用、不寫進快取。
+# - 回合：type＝USER_INPUT（source＝USER_EXPLICIT）開始一回合；其他步驟依 step_index 歸到它前面最近的那一個使用者輸入
+#   （步驟紀錄偶爾不照 step_index 順序寫入，例如模型回應寫在它的工具結果之後，所以不能只看檔案順序）。
+# - 呼叫數＝PLANNER_RESPONSE（模型的一次回應）步驟數；工具次數＝這些回應的 tool_calls 筆數；
+#   輸出 token、輸入 token（input_tokens＋cache_read_tokens）是帶 token 欄位的步驟加總。
+# - context：最後一個（step_index 最大）帶 token 的 PLANNER_RESPONSE 的 input_tokens＋cache_read_tokens
+#   （實測 input_tokens 不含快取讀取：兩者相加才隨對話單調增加）。agy 的 context 上限沒有可靠來源，只給 token 數、不算比例。
+import bisect
 import ctypes
 import glob
 import json
@@ -37,6 +49,11 @@ PID_SCAN_LINES = 50  # pid 那一行實測在第 1 或第 3 行
 COLUMNS = ("conversation_id", "title", "status", "last_modified_time", "last_user_input_time", "workspace_uris")
 RUNNING = "CASCADE_RUN_STATUS_RUNNING"
 IDLE = "CASCADE_RUN_STATUS_IDLE"
+STEPS_VERSION = 1  # 步驟紀錄快取的版本；改了解析方式就加一，舊快取重新解析一次
+MAX_TURNS = 400  # 快取最多留幾個回合；更舊的丟掉，但回合編號照算
+USER_INPUT = "USER_INPUT"
+PLANNER = "PLANNER_RESPONSE"
+ERROR_STEP = "ERROR_MESSAGE"
 
 _LOG_NAME = re.compile(r"^cli-(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})\.log$")
 _ID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
@@ -216,8 +233,141 @@ def workspace_path(uris):
     return None
 
 
+# ---- 步驟紀錄：回合與 context（見檔頭說明） ----
+
+def transcript_path(conv_id):
+    """對話的步驟紀錄；對話 id 格式不對或檔案不在時回傳 None。"""
+    if not _ID_ONLY.match(conv_id or ""):
+        return None
+    path = os.path.join(AGY_DIR, "brain", conv_id, ".system_generated", "logs", "transcript.jsonl")
+    return path if os.path.isfile(path) else None
+
+
+def _new_steps_state(path):
+    return {"v": STEPS_VERSION, "path": path, "offset": 0, "turns": [], "dropped": 0, "lastTs": None,
+            "ctxTokens": None, "ctxTs": None, "ctxStep": -1}
+
+
+def _count(v):
+    return v if isinstance(v, int) and not isinstance(v, bool) and v > 0 else 0
+
+
+def _feed_step(st, o):
+    """一個步驟：只看結構欄位與數字，不碰 content、thinking、error 與 tool_calls 的內容。"""
+    idx = o.get("step_index")
+    if not isinstance(idx, int) or isinstance(idx, bool):
+        return
+    kind = o.get("type")
+    ts = common.iso_to_epoch(o.get("created_at"))
+    if ts and (st["lastTs"] is None or ts > st["lastTs"]):
+        st["lastTs"] = ts
+    turns = st["turns"]
+    firsts = [t["first"] for t in turns]
+    if kind == USER_INPUT:
+        turns.insert(bisect.bisect(firsts, idx), {"first": idx, "start": ts, "end": ts, "steps": 0, "calls": 0,
+                                                  "out": 0, "inp": 0, "tools": 0, "err": False})
+        if len(turns) > MAX_TURNS:
+            st["dropped"] += len(turns) - MAX_TURNS
+            del turns[:len(turns) - MAX_TURNS]
+        return
+    has_tokens = "input_tokens" in o or "output_tokens" in o
+    if kind == PLANNER and has_tokens and idx >= st["ctxStep"]:
+        st["ctxTokens"] = _count(o.get("input_tokens")) + _count(o.get("cache_read_tokens"))
+        st["ctxTs"], st["ctxStep"] = ts, idx
+    pos = bisect.bisect(firsts, idx) - 1
+    if pos < 0:
+        return  # 第一個使用者輸入之前的步驟（實測沒有）不屬於任何回合
+    turn = turns[pos]
+    turn["steps"] += 1
+    if ts and (turn["end"] is None or ts > turn["end"]):
+        turn["end"] = ts
+    if kind == PLANNER:
+        turn["calls"] += 1
+        calls = o.get("tool_calls")
+        turn["tools"] += len(calls) if isinstance(calls, list) else 0
+    if has_tokens:
+        turn["out"] += _count(o.get("output_tokens"))
+        turn["inp"] += _count(o.get("input_tokens")) + _count(o.get("cache_read_tokens"))
+    if kind == ERROR_STEP:
+        turn["err"] = True
+
+
+def analyze_steps(path, conv_id):
+    """增量解析步驟紀錄（比照 Codex）：快取記住讀到的位元組位置，每次只讀新增的完整行；檔案變短就從頭來。"""
+    cache_path = os.path.join(common.CACHE_DIR, f"agy-steps-{conv_id}.json")
+    st = common.read_json(cache_path)
+    if not isinstance(st, dict) or st.get("v") != STEPS_VERSION or st.get("path") != path:
+        st = _new_steps_state(path)
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, 2)
+            size = f.tell()
+            if size < st["offset"]:
+                st = _new_steps_state(path)
+            f.seek(st["offset"])
+            data = f.read(max(0, size - st["offset"]))
+    except OSError:
+        return st
+    end = data.rfind(b"\n")
+    data = data[:end + 1] if end >= 0 else b""
+    if data:
+        for raw in data.split(b"\n"):
+            if raw.strip():
+                o = common.loads(raw)
+                if o:
+                    _feed_step(st, o)
+        st["offset"] += len(data)
+        common.write_json_atomic(cache_path, st)
+    return st
+
+
+def turn_rows(st, running, now_ts):
+    """回合時間軸的列，欄位與 Claude 的相同（另多 steps：這一回合除了使用者輸入以外的步驟數）。
+    agy 沒有中斷與排隊的紀錄，interrupted、queued 一律 False；error＝回合裡有 ERROR_MESSAGE 步驟。"""
+    rows = []
+    turns = st.get("turns") or []
+    base = st.get("dropped") or 0
+    for i, t in enumerate(turns):
+        is_running = bool(running) and i == len(turns) - 1
+        start = t.get("start")
+        if is_running and start:
+            secs = now_ts - start
+        else:
+            secs = (t.get("end") or 0) - (start or 0) if start else 0.0
+        rows.append({"index": base + i + 1, "start": start, "seconds": max(0.0, secs), "calls": t["calls"],
+                     "steps": t["steps"], "outputTokens": t["out"], "inputTokens": t["inp"], "tools": t["tools"],
+                     "interrupted": False, "error": t["err"], "queued": False, "running": is_running})
+    return rows
+
+
+def turns_for(conv_id, now_ts):
+    """cockpit_cli.py turns --tool agy：這個對話的回合；找不到步驟紀錄回傳 None。最後一回合是否執行中看對話摘要資料庫。"""
+    path = transcript_path(conv_id)
+    if not path:
+        return None
+    st = analyze_steps(path, conv_id)
+    convs = conversations([conv_id]) or {}
+    return turn_rows(st, (convs.get(conv_id) or {}).get("status") == RUNNING, now_ts)
+
+
+def _attach_steps(row, conv_id, now_ts):
+    """總覽的 agy 列：回合數、context token 數（沒有比例），執行中時本回合的呼叫、輸出 token、工具次數。"""
+    path = transcript_path(conv_id)
+    if not path:
+        return
+    st = analyze_steps(path, conv_id)
+    turns = st.get("turns") or []
+    row["turnCount"] = (st.get("dropped") or 0) + len(turns)
+    if st.get("ctxTokens"):
+        row["ctx"] = {"pct": None, "at": st.get("ctxTs"), "tokens": st["ctxTokens"]}
+    if turns and "turn" in row:
+        cur = turn_rows({**st, "turns": turns[-1:]}, True, now_ts)[0]
+        row["turn"].update({"calls": cur["calls"], "outputTokens": cur["outputTokens"], "tools": cur["tools"]})
+
+
 def collect(procs, now_ts, stall_s, detail=False):
-    """終端機裡每個 agy.exe 一列，欄位與 Codex 列相同。detail 不影響內容（資料庫一次查完，成本很低）。"""
+    """終端機裡每個 agy.exe 一列，欄位與 Codex 列相同。detail（mod 面板）時另讀步驟紀錄，加上回合數與 context；
+    狀態列不帶 detail，不讀步驟紀錄。"""
     found = cli_processes(procs)
     if not found or not os.path.isdir(AGY_DIR):
         return []
@@ -270,5 +420,7 @@ def collect(procs, now_ts, stall_s, detail=False):
             row["state"] = "idle"
             row["lastActivity"] = e["created"]
             row["since"] = e["created"]
+        if detail and e["conv"]:
+            _attach_steps(row, e["conv"], now_ts)
         rows.append(row)
     return rows
