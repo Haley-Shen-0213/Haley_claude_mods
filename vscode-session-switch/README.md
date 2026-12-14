@@ -36,6 +36,8 @@
 | `haleyCockpit.collectorPath` | 空白 | `cockpit_cli.py` 的完整路徑；空白時自動尋找 |
 | `haleyCockpit.python` | `python` | 執行收集程式用的 Python（3.10 以上） |
 
+用量是 0% 的視窗不顯示（狀態列、滑鼠說明、右側欄都一樣）：Claude、Codex、agy 每個視窗各自判斷，一組 agy 額度全部是 0% 時連組名也拿掉；0.4% 這類不是 0 的數值照舊顯示，「已重置」也照舊顯示。全部額度都是 0% 時，滑鼠說明寫「目前所有額度都是 0%」。
+
 用量改在狀態列顯示後，終端機裡 Claude Code 狀態列的第一行可以拿掉：在 `statusLine.command` 最後加上 `--hide-usage`。
 
 ## 安裝

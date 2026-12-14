@@ -155,11 +155,12 @@ async function waitFor(fn, ms = 8000) {
     assert.strictEqual(statusItems['haleyCockpit.a2'].color.id, 'charts.red')
     assert.strictEqual(statusItems['haleyCockpit.a3'].text, 'agy Claude and GPT 5h ▰▱▱▱▱ 12%')
     assert.strictEqual(statusItems['haleyCockpit.a3'].color.id, 'charts.green')
-    assert.strictEqual(statusItems['haleyCockpit.a4'].text, '7d ▱▱▱▱▱ 0%')
-    assert.ok(['a1', 'a2', 'a3', 'a4'].every(id => statusItems[`haleyCockpit.${id}`].visible))
-    assert.ok(!statusItems['haleyCockpit.a5'].visible && !statusItems['haleyCockpit.a6'].visible, '沒用到的項目隱藏')
+    // 第二組的 7 天視窗用量是 0%：不顯示，項目 a4 到 a6 都隱藏
+    assert.ok(['a1', 'a2', 'a3'].every(id => statusItems[`haleyCockpit.${id}`].visible))
+    assert.ok(['a4', 'a5', 'a6'].every(id => !statusItems[`haleyCockpit.${id}`].visible), '0% 與沒用到的項目隱藏')
     const tipText = statusItems['haleyCockpit.a1'].tooltip.value
     assert.ok(tipText.includes('| agy Gemini 5 小時 | 44% |') && tipText.includes('| agy Claude and GPT 5 小時 | 12% |'), '滑鼠說明兩組都有')
+    assert.ok(!tipText.includes('agy Claude and GPT 7 天'), '滑鼠說明沒有 0% 的視窗')
     // 順序：5h、7d、Fable、Codex、agy 各項（a1 到 a6 由左到右）、session；優先順序越低越靠右
     const prio = id => statusItems[`haleyCockpit.${id}`].priority
     const chain = ['c5', 'c7', 'm0', 'x1', 'a1', 'a2', 'a3', 'a4', 'a5', 'a6', 'sessions'].map(prio)
@@ -191,7 +192,8 @@ async function waitFor(fn, ms = 8000) {
     await waitFor(() => posted.some(m => m.type === 'render' && m.html.includes('Alpha 中控台')))
     const html = posted[posted.length - 1].html
     assert.ok(html.includes('Beta 審查'), '名稱與終端機分頁相同')
-    for (const label of ['agy Gemini 5 小時', 'agy Gemini 7 天', 'agy Claude and GPT 5 小時', 'agy Claude and GPT 7 天']) assert.ok(html.includes(label), `面板用量區有 ${label}`)
+    for (const label of ['agy Gemini 5 小時', 'agy Gemini 7 天', 'agy Claude and GPT 5 小時']) assert.ok(html.includes(label), `面板用量區有 ${label}`)
+    assert.ok(!html.includes('agy Claude and GPT 7 天'), '面板用量區沒有 0% 的視窗')
     assert.ok(html.indexOf('Alpha 中控台') < html.indexOf('Beta 審查'), '依分頁順序排列')
 
     view.onMessage({ type: 'switch', key: 'codex:22' })

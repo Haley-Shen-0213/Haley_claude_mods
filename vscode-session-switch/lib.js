@@ -113,11 +113,17 @@ const AGY_MAX_GROUPS = 3
 const AGY_PER_GROUP = 2
 const AGY_MAX_ITEMS = AGY_MAX_GROUPS * AGY_PER_GROUP
 
-/** 狀態列的用量項目（各自依用量變色）；沒有資料的視窗不出現。 */
+/** 用量剛好是 0（數值 0）的視窗不顯示（Haley 2026-12-14：用量 0% 的時候不顯示）。
+ *  「已重置」（used 是 null 或 undefined）不是 0%，0.4 這類不是 0 的數值也照舊顯示。 */
+function isZeroUsage(w) {
+  return !!w && w.used === 0
+}
+
+/** 狀態列的用量項目（各自依用量變色）；沒有資料的視窗不出現，用量是 0% 的視窗也不出現。 */
 function usageItems(usage, now) {
   const items = []
   const add = (id, label, w) => {
-    if (!w) return
+    if (!w || isZeroUsage(w)) return
     if (w.used === null || w.used === undefined) {
       items.push({ id, text: `${label} 已重置`, level: 'ok', used: null, resetsAt: w.resetsAt, title: label })
       return
@@ -132,9 +138,13 @@ function usageItems(usage, now) {
   const codex = usage && usage.codex
   if (codex && codex.primary) add('x1', `Codex ${codex.primary.windowMinutes === 10080 ? '7d' : codex.primary.windowMinutes === 300 ? '5h' : ''}`.trim(), codex.primary)
   // agy 額度（背景執行官方 agy usage 取得）：每一組各自顯示，依 groups 的順序；狀態列位置有限，每組最多兩個視窗、最多三組（AGY_MAX_ITEMS 項）。
-  // 每組第一個視窗帶「agy 組名」前綴，第二個沿用 Claude 的寫法只寫視窗；項目編號 a1、a2… 依顯示順序接下去
+  // 每組第一個視窗帶「agy 組名」前綴，第二個沿用 Claude 的寫法只寫視窗；項目編號 a1、a2… 依顯示順序接下去。
+  // 用量是 0% 的視窗先濾掉，再取前兩個、前三組：第一個視窗被隱藏時，組名前綴落在該組第一個仍顯示的視窗；整組都是 0% 的群組不佔項目，後面的組往前補
   let agyNo = 0
-  for (const g of agyGroups(usage && usage.agy).slice(0, AGY_MAX_GROUPS)) {
+  const shownGroups = agyGroups(usage && usage.agy)
+    .map(g => ({ ...g, windows: g.windows.filter(w => !isZeroUsage(w)) }))
+    .filter(g => g.windows.length > 0)
+  for (const g of shownGroups.slice(0, AGY_MAX_GROUPS)) {
     g.windows.slice(0, AGY_PER_GROUP).forEach((w, i) => {
       agyNo += 1
       add(`a${agyNo}`, i === 0 ? ['agy', g.label, agyShortLabel(w)].filter(Boolean).join(' ') : agyShortLabel(w), w)
@@ -150,8 +160,13 @@ function usageItems(usage, now) {
 function usageTooltip(usage, now, loadedAt) {
   const rows = []
   const claude = (usage && usage.claude) || {}
+  let zeros = 0
   const line = (label, w) => {
     if (!w) return
+    if (isZeroUsage(w)) {
+      zeros += 1
+      return
+    }
     const used = w.used === null || w.used === undefined ? '已重置' : `${Math.round(w.used)}%`
     const reset = w.resetsAt && w.resetsAt > now ? `${clock(w.resetsAt)}（${span(w.resetsAt - now)}後）` : '—'
     rows.push(`| ${label} | ${used} | ${reset} |`)
@@ -165,7 +180,9 @@ function usageTooltip(usage, now, loadedAt) {
   for (const g of agyGroups(usage && usage.agy)) for (const w of g.windows) line(['agy', g.label, agyLongLabel(w)].filter(Boolean).join(' '), w)
   const head ='**帳號用量**\n\n| 視窗 | 已用 | 重置 |\n|---|---|---|\n'
   const foot = `\n\n各 session 最近一次收到回應時的數字，可能落後官方 /usage。${loadedAt ? `資料時間 ${clock(loadedAt)}。` : ''}點一下開啟駕駛艙。`
-  return rows.length ? head + rows.join('\n') + foot : '還沒有用量資料：任一個 Claude session 收到回應後才會出現。'
+  if (rows.length) return head + rows.join('\n') + foot
+  // 有資料但每個視窗都是 0%：不是「還沒有資料」
+  return zeros > 0 ? '目前所有額度都是 0%' : '還沒有用量資料：任一個 Claude session 收到回應後才會出現。'
 }
 
 const STATE = {
@@ -251,7 +268,7 @@ function renderBoard(data, terminals, activePid) {
   const now = data.now
   const parts = []
   const gauge = (label, w) => {
-    if (!w) return
+    if (!w || isZeroUsage(w)) return
     if (w.used === null || w.used === undefined) {
       parts.push(`<div class="gauge"><div class="g-label">${escapeHtml(label)}</div><div class="g-sub">已重置，等下一次回應更新</div></div>`)
       return
@@ -377,6 +394,7 @@ module.exports = {
   escapeHtml,
   findCollector,
   isTerminalHost,
+  isZeroUsage,
   level,
   matchTerminal,
   miniBar,
