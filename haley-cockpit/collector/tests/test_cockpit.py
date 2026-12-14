@@ -2,6 +2,7 @@
 # 收集程式核心計算的單元測試（標準函式庫 unittest，不需安裝套件）：context 比例、壓縮後歸零、非終端機 session 過濾、終端機名稱對應、用量合併、ISO 時間、
 # 標題與編號、Fable 用量解析、狀態列排版、工作流程代理的狀態與增量解析、讀取紀錄。
 # 用法：python -X utf8 -B -m unittest discover -s collector/tests -v（在 haley-cockpit 資料夾下執行）
+import io
 import json
 import os
 import shutil
@@ -565,6 +566,103 @@ class StatusLine(unittest.TestCase):
             self.assertLessEqual(statusline.visible_width(text), cols, cols)
             self.assertIn("Fable 7d", text)
         self.assertIn("後重置", statusline.line_usage(snap, now, 220))
+
+    NOW = 1_000_000.0
+
+    def _plain(self, snap):
+        return statusline._ANSI.sub("", statusline.line_usage(snap, self.NOW, 300))
+
+    def _win(self, used, minutes=None):
+        w = {"used": used, "resetsAt": self.NOW + 7000}
+        if minutes:
+            w["windowMinutes"] = minutes
+        return w
+
+    def test_zero_window_is_hidden_but_others_stay(self):
+        """用量原始值剛好是 0（0 或 0.0）的視窗不顯示，其他視窗照舊：Claude 5h、Codex 5h 是 0，7d、Fable 與 Codex 7d 有值。"""
+        for zero in (0, 0.0):
+            snap = {"claude": {"five_hour": self._win(zero), "seven_day": self._win(45.0),
+                               "models": [{"label": "Fable", "used": 36.0, "resetsAt": self.NOW + 9000}]},
+                    "codex": {"primary": self._win(zero, 300), "secondary": self._win(35.0, 10080)}}
+            plain = self._plain(snap)
+            self.assertNotIn("5h", plain, repr(zero))
+            self.assertIn("Claude 7d", plain)
+            self.assertIn("45%", plain)
+            self.assertIn("Fable 7d", plain)
+            self.assertIn("Codex 7d", plain)
+            self.assertIn("35%", plain)
+
+    def test_fraction_below_one_percent_is_still_shown(self):
+        """0.4 不是 0：畫面上寫 0%，視窗照樣顯示。"""
+        snap = {"claude": {"five_hour": self._win(0.4), "seven_day": self._win(1.0),
+                           "models": [{"label": "Fable", "used": 0.4, "resetsAt": self.NOW + 9000}]},
+                "codex": {"primary": self._win(0.4, 300), "secondary": None}}
+        plain = self._plain(snap)
+        self.assertRegex(plain, r"Claude 5h \S+ 0% \S+  7d \S+ 1% \S+  Fable 7d \S+ 0% \S+ │ Codex 5h \S+ 0% \S+$")
+
+    def test_null_window_still_shows_reset(self):
+        """used 是 null（重置後還沒有新數字）不算 0，照舊顯示「已重置」；同組的 0 照樣隱藏。"""
+        snap = {"claude": {"five_hour": self._win(None), "seven_day": self._win(0), "models": []},
+                "codex": {"primary": self._win(None, 300), "secondary": self._win(0, 10080)}}
+        plain = self._plain(snap)
+        self.assertEqual(plain, "Claude 5h 已重置 │ Codex 5h 已重置")
+
+    def test_claude_group_all_zero_drops_group_name(self):
+        """Claude 的 5h、7d、模型額度全部是 0：整段「Claude …」拿掉，其他組不受影響；也不寫「用量待第一次回應」。"""
+        snap = {"claude": {"five_hour": self._win(0), "seven_day": self._win(0.0),
+                           "models": [{"label": "Fable", "used": 0, "resetsAt": self.NOW + 9000}]},
+                "codex": {"primary": self._win(12.0, 300), "secondary": None}}
+        plain = self._plain(snap)
+        self.assertNotIn("Claude", plain)
+        self.assertNotIn("Fable", plain)
+        self.assertNotIn("待第一次回應", plain)
+        self.assertRegex(plain, r"^Codex 5h \S+ 12% \S+$")
+
+    def test_codex_group_all_zero_drops_group_name(self):
+        """Codex 兩個視窗都是 0：連「Codex」一起拿掉。"""
+        snap = {"claude": {"five_hour": self._win(5.0)},
+                "codex": {"primary": self._win(0, 300), "secondary": self._win(0, 10080)}}
+        plain = self._plain(snap)
+        self.assertNotIn("Codex", plain)
+        self.assertIn("Claude 5h", plain)
+
+    def test_no_claude_data_still_waits_for_first_response(self):
+        """完全沒有 Claude 資料（不是「資料是 0」）：照舊寫「用量待第一次回應」。"""
+        for claude in ({}, None, {"five_hour": None, "seven_day": None, "models": []}):
+            self.assertEqual(self._plain({"claude": claude}), "Claude 用量待第一次回應", repr(claude))
+
+    def test_everything_zero_gives_empty_line_at_every_width(self):
+        """全部視窗都是 0：用量行沒有內容（任何寬度都一樣）。"""
+        snap = {"claude": {"five_hour": self._win(0), "seven_day": self._win(0), "models": []},
+                "codex": {"primary": self._win(0, 300), "secondary": self._win(0, 10080)}}
+        for cols in (300, 120, 60):
+            self.assertEqual(statusline.line_usage(snap, self.NOW, cols), "", cols)
+
+    def test_main_prints_no_usage_line_when_everything_is_zero(self):
+        """全部是 0 時第 1 行不印（不留空白行，只剩第 2 行）；有數字時第 1 行照印。"""
+        zero = {"claude": {"five_hour": self._win(0), "seven_day": self._win(0), "models": []}, "codex": None}
+        shown = {"claude": {"five_hour": self._win(7.0), "seven_day": self._win(0), "models": []}, "codex": None}
+
+        class FakeStdin:
+            buffer = io.BytesIO(b"{}")
+
+        def run(snap):
+            FakeStdin.buffer = io.BytesIO(b"{}")
+            result = {"now": self.NOW, "usage": snap, "counts": {}, "sessions": []}
+            out = io.StringIO()
+            with mock.patch.object(sys, "argv", ["statusline.py"]), mock.patch.object(sys, "stdin", FakeStdin), \
+                    mock.patch.object(sys, "stdout", out), mock.patch.object(statusline.usage, "record_claude"), \
+                    mock.patch.object(statusline.usage, "record_session_ctx", return_value={}), \
+                    mock.patch.object(statusline.board, "collect", return_value=result):
+                statusline.main()
+            return out.getvalue().splitlines()
+
+        lines = run(zero)
+        self.assertEqual(len(lines), 1, lines)
+        self.assertTrue(lines[0].startswith("session 0"), lines)
+        lines = run(shown)
+        self.assertEqual(len(lines), 2, lines)
+        self.assertIn("Claude 5h", statusline._ANSI.sub("", lines[0]))
 
 
 def _jl(path, rows, mode="a"):

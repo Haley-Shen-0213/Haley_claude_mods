@@ -336,17 +336,28 @@ function agyGroupLabel(name: string | null | undefined): string {
   return n
 }
 
+/** 已用比例原始值剛好是 0（數值 0 或 0.0）：這種用量視窗不畫（0.4 畫面上寫 0%，照樣顯示；null 是「已重置」，照舊顯示）。
+ *  終端機狀態列（statusline.py 的 is_zero_usage）與 VS Code 擴充各有一份同樣的規則，改這裡要一起改。 */
+function isZeroUsage(w: { used: number | null } | null | undefined): boolean {
+  return w != null && w.used === 0
+}
+
 /** agy 額度的每一列：依 groups 的順序逐組展開，每個視窗一列，標籤是「agy <組名> <視窗>」；
- *  沒有 groups 的舊資料退回 windows，當作一組沒有名稱的群組（標籤和以前一樣是「agy <視窗>」）。 */
+ *  沒有 groups 的舊資料退回 windows，當作一組沒有名稱的群組（標籤和以前一樣是「agy <視窗>」）。
+ *  用量是 0 的視窗不列（key 的視窗序號仍照原順序，一組全是 0 時整組沒有任何一列，組名也就不出現）。 */
 function agyRows(agy: CockpitUsage['agy']): { key: string; label: string; w: CockpitAgyWindow }[] {
   if (!agy) return []
   const groups = agy.groups?.length ? agy.groups : [{ name: '', windows: agy.windows ?? [] }]
   return groups.flatMap((g, gi) =>
-    (g.windows ?? []).map((w, wi) => ({
-      key: `u-agy-${gi}-${wi}-${w.id}`,
-      label: ['agy', agyGroupLabel(g.name), w.windowMinutes ? windowLabel(w.windowMinutes) : w.window].filter(Boolean).join(' '),
-      w,
-    })),
+    (g.windows ?? []).flatMap((w, wi) =>
+      isZeroUsage(w)
+        ? []
+        : [{
+            key: `u-agy-${gi}-${wi}-${w.id}`,
+            label: ['agy', agyGroupLabel(g.name), w.windowMinutes ? windowLabel(w.windowMinutes) : w.window].filter(Boolean).join(' '),
+            w,
+          }],
+    ),
   )
 }
 
@@ -548,7 +559,7 @@ export const register: Register = (on, options) => {
     const labelRoom = cols - barW - (cols >= 100 ? 58 : 22)
     const labelW = Math.max(14, Math.min(Math.max(0, ...agy.map(r => width(r.label) + 1)), labelRoom))
     const usageRow = (key: string, label: string, w: CockpitWindow | null | undefined, sparkVals?: readonly (number | null)[], sparkNote?: string) => {
-      if (!w) return null
+      if (!w || isZeroUsage(w)) return null
       if (w.used === null) {
         return (
           <Box key={key}>

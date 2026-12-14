@@ -801,7 +801,7 @@ const AGY_OTHER = {
   name: 'Claude and GPT models',
   windows: [
     { id: 'c5', window: '5h', windowMinutes: 300, used: 12, resetsAt: null },
-    { id: 'cw', window: 'weekly', windowMinutes: 10080, used: 0, resetsAt: null },
+    { id: 'cw', window: 'weekly', windowMinutes: 10080, used: 0.4, resetsAt: null }, // 0.4% 畫面寫 0%，照樣顯示（剛好是 0 才隱藏）
   ],
 }
 const AGY_USAGE = { seenAt: NOW_S - 30, windows: AGY_GEMINI.windows, groups: [AGY_GEMINI, AGY_OTHER] }
@@ -877,6 +877,99 @@ test('總覽面板：agy 額度只有舊的 windows、沒有 groups 時，畫面
   calls.board = { ...BOARD, usage: { ...BOARD.usage, agy: { seenAt: NOW_S - 30, windows: [], groups: [{ name: 'Gemini Models', windows: [] }] } } }
   await $.command.run(cmd('session-board'))
   const none = await $.ui.mount({ plugin: 'haley-cockpit', surface: 'terminal', component: 'Pane', requestId: 'session-board', props: paneProps('Session 總覽') })
+  expect(await none.find({ type: 'Text', text: /agy/ })).toBeUndefined()
+  expect(await none.find({ type: 'Text', text: /Fable 7 天/ })).toBeDefined()
+  await none.unmount()
+})
+
+/** 用量 0% 不顯示的測試共用：換成指定的用量資料（其餘沿用 BOARD），讓 /session-board 讀到它。 */
+function useUsage(calls: Calls, usage: Record<string, unknown>): void {
+  calls.board = { ...BOARD, usage }
+}
+
+const BOARD_PANE = { plugin: 'haley-cockpit', surface: 'terminal', component: 'Pane', requestId: 'session-board' } as const
+
+test('總覽面板：用量剛好是 0 的視窗不顯示，0.4 照樣顯示寫 0%，null 照舊顯示已重置', async ($, on) => {
+  const calls = newCalls()
+  world(on, calls)
+  useUsage(calls, {
+    claude: {
+      five_hour: { used: 0, resetsAt: NOW_S + 7200 },
+      seven_day: { used: 85, resetsAt: NOW_S + 86400 * 3 },
+      models: [{ label: 'Fable', used: 0.4, resetsAt: NOW_S + 86400 * 2 }, { label: 'Quill', used: 0.0, resetsAt: NOW_S + 86400 * 2 }],
+    },
+    codex: { primary: { used: 0, resetsAt: NOW_S + 86400 * 5, windowMinutes: 10080 }, secondary: { used: null, resetsAt: NOW_S - 60, windowMinutes: 300 } },
+  })
+  await $.command.run(cmd('session-board'))
+  const ui = await $.ui.mount({ ...BOARD_PANE, component: 'Pane', props: paneProps('Session 總覽') })
+  // 0 的視窗：Claude 5 小時、Quill 模型額度、Codex 7 天；整列（含標籤）都不出現
+  expect(await ui.find({ key: 'u-c5' })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /Claude 5 小時/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /Quill/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /Codex 7 天/ })).toBeUndefined()
+  // 有用量的照舊：85%；0.4 顯示成 0%；null 顯示已重置
+  expect(textOf(await ui.find({ key: 'u-c7' }))).toContain('85%')
+  expect(textOf(await ui.find({ key: 'u-m-Fable' }))).toMatch(/Fable 7 天.*\b0%/)
+  expect(textOf(await ui.find({ key: 'u-x2' }))).toContain('已重置，等下一次回應更新')
+  await ui.unmount()
+})
+
+test('總覽面板：Claude 一組的視窗全是 0 時整組不顯示（含模型額度），也不出現「等第一個回應」的提示；Codex 兩個視窗都是 0 時也不顯示', async ($, on) => {
+  const calls = newCalls()
+  world(on, calls)
+  useUsage(calls, {
+    claude: {
+      five_hour: { used: 0, resetsAt: NOW_S + 7200 },
+      seven_day: { used: 0.0, resetsAt: NOW_S + 86400 * 3 },
+      models: [{ label: 'Fable', used: 0, resetsAt: NOW_S + 86400 * 2 }],
+    },
+    codex: { primary: { used: 0, resetsAt: NOW_S + 86400 * 5, windowMinutes: 10080 }, secondary: { used: 0, resetsAt: NOW_S + 3600, windowMinutes: 300 } },
+  })
+  await $.command.run(cmd('session-board'))
+  const ui = await $.ui.mount({ ...BOARD_PANE, component: 'Pane', props: paneProps('Session 總覽') })
+  for (const label of [/Claude 5 小時/, /Claude 7 天/, /Fable/, /Codex 7 天/, /Codex 5 小時/, /agy/, /用量要等/]) {
+    expect(await ui.find({ type: 'Text', text: label })).toBeUndefined()
+  }
+  // 帳號用量標題與其他區塊不受影響
+  expect(await ui.find({ type: 'Text', text: /帳號用量/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /停滯門檻/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('總覽面板：沒有任何 Claude 用量資料時，照舊顯示「要等 API 回應」的提示（資料是 0 不算沒有資料）', async ($, on) => {
+  const calls = newCalls()
+  world(on, calls)
+  useUsage(calls, { claude: { models: [] }, codex: null })
+  await $.command.run(cmd('session-board'))
+  const ui = await $.ui.mount({ ...BOARD_PANE, component: 'Pane', props: paneProps('Session 總覽') })
+  expect(await ui.find({ type: 'Text', text: /Claude 用量要等任一個 session 收到 API 回應後才有數字/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('總覽面板：agy 每一組逐視窗隱藏 0，整組都是 0 時連組名一起不顯示；全部是 0 時整段不出現', async ($, on) => {
+  const calls = newCalls()
+  world(on, calls)
+  const gemini = { name: 'Gemini Models', windows: [
+    { id: 'g5', window: '5h', windowMinutes: 300, used: 0, resetsAt: NOW_S + 7200 },
+    { id: 'gw', window: 'weekly', windowMinutes: 10080, used: 44, resetsAt: NOW_S + 86400 },
+  ] }
+  const other = { name: 'Claude and GPT models', windows: [
+    { id: 'c5', window: '5h', windowMinutes: 300, used: 0, resetsAt: null },
+    { id: 'cw', window: 'weekly', windowMinutes: 10080, used: 0, resetsAt: null },
+  ] }
+  useUsage(calls, { ...BOARD.usage, agy: { seenAt: NOW_S - 30, windows: gemini.windows, groups: [gemini, other] } })
+  await $.command.run(cmd('session-board'))
+  const ui = await $.ui.mount({ ...BOARD_PANE, component: 'Pane', props: paneProps('Session 總覽') })
+  expect(await ui.find({ type: 'Text', text: /agy Gemini 5 小時/ })).toBeUndefined()
+  expect(textOf(await ui.find({ key: 'u-agy-0-1-gw' }))).toContain('agy Gemini 7 天')
+  expect(textOf(await ui.find({ key: 'u-agy-0-1-gw' }))).toContain('44%')
+  expect(await ui.find({ type: 'Text', text: /agy Claude and GPT/ })).toBeUndefined()
+  await ui.unmount()
+  // 每一組都是 0：agy 整段不出現，其他用量照舊
+  const allZero = { ...gemini, windows: gemini.windows.map(w => ({ ...w, used: 0 })) }
+  useUsage(calls, { ...BOARD.usage, agy: { seenAt: NOW_S - 30, windows: allZero.windows, groups: [allZero, other] } })
+  await $.command.run(cmd('session-board'))
+  const none = await $.ui.mount({ ...BOARD_PANE, component: 'Pane', props: paneProps('Session 總覽') })
   expect(await none.find({ type: 'Text', text: /agy/ })).toBeUndefined()
   expect(await none.find({ type: 'Text', text: /Fable 7 天/ })).toBeDefined()
   await none.unmount()
