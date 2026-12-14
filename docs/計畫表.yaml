@@ -1,6 +1,6 @@
 # 計畫表（P／N 門檻計分，開發流程 v1.0 第十一節）
 專案: 01_Haley_claude_mods
-更新日期: 2026-12-12
+更新日期: 2026-12-14
 P:
   - 編號: P1
     名稱: "agy（Antigravity CLI）整合"
@@ -80,3 +80,13 @@ P:
             內容: "`docs/計畫表.yaml` 改成 P／N 門檻格式"
             分數: 1
             證據: "https://github.com/Haley-Shen-0213/Haley_claude_mods/pull/14"
+  - 編號: P4
+    名稱: "顯示調整"
+    N:
+      - 編號: N1
+        名稱: "用量 0% 不顯示"
+        門檻:
+          - 編號: P4-N1-1
+            內容: "狀態列、`/session-board`、VS Code 都不顯示 0% 的用量視窗"
+            分數: 1
+            證據: "https://github.com/Haley-Shen-0213/Haley_claude_mods/issues/30"
