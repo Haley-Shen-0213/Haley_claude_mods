@@ -1,6 +1,6 @@
 // 路徑： test\lib-test.js
 // lib.js 的單元測試（不需安裝任何套件）：名稱清理、session 與終端機配對與排序、進度條種類（待辦清單／工作流程）、狀態列文字（含 Fable）、
-// 面板 HTML 跳脫、ctx 比例與上限、Windows Terminal 切換的脈絡與結果說明、找收集程式、agy 列的顯示、用量 0% 的視窗不顯示。用法：node test/lib-test.js
+// 面板 HTML 跳脫、ctx 比例與上限、Windows Terminal 切換的脈絡與結果說明、找收集程式、agy 列的顯示、用量 0% 的視窗不顯示（含 Claude 7d 補前綴、Codex 改畫第一個非 0% 視窗）。用法：node test/lib-test.js
 'use strict'
 const assert = require('assert')
 const fs = require('fs')
@@ -162,7 +162,7 @@ check('用量是 0% 的視窗不顯示：Claude、Codex 逐視窗；0.4 與「�
     claude: { five_hour: { used: 0, resetsAt: NOW + 3600 }, seven_day: { used: 20, resetsAt: NOW + 86400 }, models: [{ label: 'Fable', used: 0, resetsAt: NOW + 86400 }] },
     codex: { primary: { used: 0, windowMinutes: 300 }, secondary: { used: 0, windowMinutes: 10080 } },
   }
-  assert.deepStrictEqual(lib.usageItems(usage, NOW).map(i => [i.id, i.text]), [['c7', '7d ▰▱▱▱▱ 20%']])
+  assert.deepStrictEqual(lib.usageItems(usage, NOW).map(i => [i.id, i.text]), [['c7', 'Claude 7d ▰▱▱▱▱ 20%']])
   const tip = lib.usageTooltip(usage, NOW, NOW)
   assert.ok(tip.includes('| Claude 7 天 | 20% |'))
   for (const hidden of ['Claude 5 小時', 'Fable', 'Codex']) assert.ok(!tip.includes(hidden), `滑鼠說明不該有 ${hidden}`)
@@ -178,6 +178,51 @@ check('用量是 0% 的視窗不顯示：Claude、Codex 逐視窗；0.4 與「�
   assert.ok(nearHtml.includes('data-pct="0.4"') && nearHtml.includes('已重置，等下一次回應更新'))
   assert.deepStrictEqual([0, -0, 0.4, null, undefined].map(used => lib.isZeroUsage({ used })), [true, true, false, false, false])
   assert.strictEqual(lib.isZeroUsage(null), false)
+})
+
+check('Claude 5h 沒有出現在狀態列時，7d 標成「Claude 7d」；5h 有出現時維持「7d」', () => {
+  const text = usage => lib.usageItems(usage, NOW).map(i => [i.id, i.text])
+  // 5h 剛好 0%（被隱藏）
+  assert.deepStrictEqual(text({ claude: { five_hour: { used: 0 }, seven_day: { used: 40 } } }), [['c7', 'Claude 7d ▰▰▱▱▱ 40%']])
+  // 5h 有用量：照舊
+  assert.deepStrictEqual(text({ claude: { five_hour: { used: 30 }, seven_day: { used: 40 } } }), [['c5', 'Claude 5h ▰▰▱▱▱ 30%'], ['c7', '7d ▰▰▱▱▱ 40%']])
+  // 5h 是「已重置」（有出現）：7d 維持「7d」
+  assert.deepStrictEqual(text({ claude: { five_hour: { used: null }, seven_day: { used: 40 } } }), [['c5', 'Claude 5h 已重置'], ['c7', '7d ▰▰▱▱▱ 40%']])
+  // 5h 用量 0.4（不是 0，有出現）：維持「7d」
+  assert.deepStrictEqual(text({ claude: { five_hour: { used: 0.4 }, seven_day: { used: 40 } } }).map(x => x[1]), ['Claude 5h ▱▱▱▱▱ 0%', '7d ▰▰▱▱▱ 40%'])
+  // 沒有 5h 資料
+  assert.deepStrictEqual(text({ claude: { seven_day: { used: 40 } } }), [['c7', 'Claude 7d ▰▰▱▱▱ 40%']])
+  // 7d 是 0% 或沒有資料：不出現；7d 已重置且 5h 被隱藏：也補前綴
+  assert.deepStrictEqual(text({ claude: { five_hour: { used: 30 }, seven_day: { used: 0 } } }), [['c5', 'Claude 5h ▰▰▱▱▱ 30%']])
+  assert.deepStrictEqual(text({ claude: { five_hour: { used: 0 }, seven_day: { used: null } } }), [['c7', 'Claude 7d 已重置']])
+  // 模型專屬項目的標籤本來就有名稱，不受影響
+  assert.deepStrictEqual(text({ claude: { five_hour: { used: 0 }, seven_day: { used: 0 }, models: [{ label: 'Fable', used: 38 }] } }), [['m0', 'Fable 7d ▰▰▱▱▱ 38%']])
+})
+
+check('Codex 狀態列只佔一項：畫 primary、secondary 中第一個有資料而且不是 0% 的視窗，標籤依被畫出的視窗', () => {
+  const x = (primary, secondary) => lib.usageItems({ codex: { primary, secondary } }, NOW).map(i => [i.id, i.text, i.used])
+  const p = used => ({ used, windowMinutes: 300 })
+  const s = used => ({ used, windowMinutes: 10080 })
+  // primary 0、secondary 13：畫 secondary，標 7d
+  assert.deepStrictEqual(x(p(0), s(13)), [['x1', 'Codex 7d ▰▱▱▱▱ 13%', 13]])
+  // primary 0、secondary 0：沒有 Codex 項目
+  assert.deepStrictEqual(x(p(0), s(0)), [])
+  // primary 25：照舊畫 primary（secondary 不畫）
+  assert.deepStrictEqual(x(p(25), s(13)), [['x1', 'Codex 5h ▰▱▱▱▱ 25%', 25]])
+  // 只有 primary、或 secondary 缺資料
+  assert.deepStrictEqual(x(p(25), undefined), [['x1', 'Codex 5h ▰▱▱▱▱ 25%', 25]])
+  assert.deepStrictEqual(x(p(0), undefined), [])
+  // 只有 secondary（primary 沒有資料）
+  assert.deepStrictEqual(x(undefined, s(13)), [['x1', 'Codex 7d ▰▱▱▱▱ 13%', 13]])
+  assert.deepStrictEqual(x(null, null), [])
+  // 「已重置」算有資料、會畫：primary 已重置時畫 primary；primary 0、secondary 已重置時畫 secondary
+  assert.deepStrictEqual(x(p(null), s(13)), [['x1', 'Codex 5h 已重置', null]])
+  assert.deepStrictEqual(x(p(0), s(null)), [['x1', 'Codex 7d 已重置', null]])
+  // 認不得的視窗長度：標籤只有「Codex」
+  assert.deepStrictEqual(x({ used: 0, windowMinutes: 300 }, { used: 13, windowMinutes: 60 }), [['x1', 'Codex ▰▱▱▱▱ 13%', 13]])
+  // 滑鼠說明本來就逐視窗列出兩個視窗
+  const tip = lib.usageTooltip({ codex: { primary: p(25), secondary: s(13) } }, NOW, NOW)
+  assert.ok(tip.includes('| Codex 5 小時 | 25% |') && tip.includes('| Codex 7 天 | 13% |'))
 })
 
 check('用量是 0% 的視窗不顯示：agy 逐視窗；一組全是 0% 連組名一起拿掉；第一個視窗被隱藏時組名前綴移到下一個', () => {

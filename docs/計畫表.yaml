@@ -90,3 +90,7 @@ P:
             內容: "狀態列、`/session-board`、VS Code 都不顯示 0% 的用量視窗"
             分數: 1
             證據: "https://github.com/Haley-Shen-0213/Haley_claude_mods/issues/30"
+          - 編號: P4-N1-2
+            內容: "VS Code 狀態列 0% 隱藏後仍標得出 Claude 與 Codex"
+            分數: 1
+            證據: "https://github.com/Haley-Shen-0213/Haley_claude_mods/issues/35"
