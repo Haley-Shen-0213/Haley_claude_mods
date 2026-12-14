@@ -132,11 +132,14 @@ function usageItems(usage, now) {
   }
   const claude = (usage && usage.claude) || {}
   add('c5', 'Claude 5h', claude.five_hour)
-  add('c7', '7d', claude.seven_day)
+  // 5h 沒有出現在狀態列時（剛好 0% 被隱藏，或沒有 5h 資料），7d 那項自己補上「Claude」前綴；5h 有出現時維持「7d」
+  add('c7', items.some(it => it.id === 'c5') ? '7d' : 'Claude 7d', claude.seven_day)
   // 模型專屬的每週額度（例如 Fable，取自官方 /usage）：狀態列位置有限，最多顯示兩個
   ;(claude.models || []).slice(0, 2).forEach((m, i) => add(`m${i}`, `${m.label} 7d`, m))
   const codex = usage && usage.codex
-  if (codex && codex.primary) add('x1', `Codex ${codex.primary.windowMinutes === 10080 ? '7d' : codex.primary.windowMinutes === 300 ? '5h' : ''}`.trim(), codex.primary)
+  // Codex 在狀態列只佔一項：依 primary、secondary 的順序，畫第一個「有資料而且不是 0%」的視窗（「已重置」算有資料）；標籤依被畫出的那個視窗的長度
+  const codexWin = codex && [codex.primary, codex.secondary].find(w => w && !isZeroUsage(w))
+  if (codexWin) add('x1', `Codex ${codexWin.windowMinutes === 10080 ? '7d' : codexWin.windowMinutes === 300 ? '5h' : ''}`.trim(), codexWin)
   // agy 額度（背景執行官方 agy usage 取得）：每一組各自顯示，依 groups 的順序；狀態列位置有限，每組最多兩個視窗、最多三組（AGY_MAX_ITEMS 項）。
   // 每組第一個視窗帶「agy 組名」前綴，第二個沿用 Claude 的寫法只寫視窗；項目編號 a1、a2… 依顯示順序接下去。
   // 用量是 0% 的視窗先濾掉，再取前兩個、前三組：第一個視窗被隱藏時，組名前綴落在該組第一個仍顯示的視窗；整組都是 0% 的群組不佔項目，後面的組往前補
