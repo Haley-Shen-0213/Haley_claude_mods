@@ -416,8 +416,15 @@ class BoardAndCli(Base):
 
 
 class StatusLine(Base):
+    def _sample(self, now=NOW):
+        """sample() 的 Other 群組用量是 0（狀態列會隱藏）；這裡把它改成 0.4%（畫面寫 0%、照樣顯示），讓逐組顯示的測試仍有兩組。"""
+        doc = sample(now)
+        for bucket in doc["command"]["data"]["groups"][1]["buckets"]:
+            bucket["remaining_fraction"] = 0.996
+        return doc
+
     def _snap(self, now=NOW, doc=None):
-        usage.record_agy(agy_usage.parse_usage_json(text_of(doc or sample(now))), now)
+        usage.record_agy(agy_usage.parse_usage_json(text_of(doc or self._sample(now))), now)
         snap = usage.snapshot(now + 1)
         snap["claude"] = {"five_hour": {"used": 11.0, "resetsAt": now + 7000}, "seven_day": {"used": 45.0, "resetsAt": now + 400000},
                           "models": [{"label": "Fable", "used": 36.0, "resetsAt": now + 400000}]}
@@ -457,7 +464,7 @@ class StatusLine(Base):
 
     def test_window_without_reset_time_shows_ratio_only(self):
         """沒有重置時間的視窗（沒用過的群組，或群組裡的某一個視窗）：照樣畫比例，不寫重置倒數、也不寫已重置，不報錯。"""
-        doc = sample()
+        doc = self._sample()
         del doc["command"]["data"]["groups"][0]["buckets"][0]["reset_time"]  # Gemini 的每週視窗
         plain = self._plain(self._snap(doc=doc), 300)
         gemini = plain.split("agy Gemini ")[1].split(" │ ")[0]
@@ -512,7 +519,7 @@ class StatusLine(Base):
 
     def test_expired_and_unknown_windows(self):
         """重置後的視窗顯示「已重置」；認不得的視窗寫法照 agy 的原文當標籤。"""
-        doc = sample()
+        doc = self._sample()
         buckets = doc["command"]["data"]["groups"][0]["buckets"]
         buckets[0]["window"] = "monthly"
         buckets[1]["reset_time"] = iso(NOW + 600)
@@ -522,6 +529,41 @@ class StatusLine(Base):
         self.assertIn("agy Gemini 5h 已重置", plain)
         self.assertRegex(plain, r"monthly \S+ 25%")
         self.assertRegex(plain, r"agy Other 5h \S+ 0%  7d \S+ 0%$", "其他群組不受影響")
+
+    def test_zero_window_is_hidden_within_a_group(self):
+        """一組裡用量是 0 的視窗不畫，同組其他視窗與組名照舊；0.4%（畫面寫 0%）不算 0，照樣顯示。"""
+        doc = self._sample()
+        gemini = doc["command"]["data"]["groups"][0]["buckets"]
+        gemini[0]["remaining_fraction"] = 1  # 每週視窗用量 0
+        plain = self._plain(self._snap(doc=doc), 300)
+        segment = plain.split("agy Gemini ")[1].split(" │ ")[0]
+        self.assertRegex(segment, r"^5h \S+ 50% 2時00分後重置$")
+        self.assertNotIn("7d", segment)
+        self.assertRegex(plain, r"agy Other 5h \S+ 0%  7d \S+ 0%$", "0.4% 照樣顯示")
+
+    def test_group_with_all_windows_zero_loses_its_name(self):
+        """一組的視窗全部是 0：連組名一起拿掉，其他組與其他用量照舊。"""
+        plain = self._plain(self._snap(doc=sample()), 300)  # sample() 的 Other 群組兩個視窗都是 0
+        self.assertNotIn("Other", plain)
+        self.assertEqual(plain.count("agy "), 1)
+        self.assertRegex(plain, r"agy Gemini 5h \S+ 50% 2時00分後重置  7d \S+ 25% 5天0時後重置$")
+        self.assertIn("Fable 7d", plain)
+
+    def test_all_groups_zero_means_no_agy_segment(self):
+        """每一組都全是 0：agy 段落整段不出現，其餘用量照舊。"""
+        doc = sample()
+        for bucket in doc["command"]["data"]["groups"][0]["buckets"]:
+            bucket["remaining_fraction"] = 1
+        plain = self._plain(self._snap(doc=doc), 300)
+        self.assertNotIn("agy", plain)
+        self.assertIn("Fable 7d", plain)
+        self.assertIn("Codex 7d", plain)
+
+    def test_hidden_zero_does_not_change_cached_data(self):
+        """只改顯示層：用量快取裡 0 的視窗仍在（Other 群組的兩個視窗 used 是 0.0），不因為不顯示就被丟掉。"""
+        self._snap(doc=sample())
+        other = {w["id"]: w["used"] for g in usage.snapshot(NOW + 1)["agy"]["groups"] if g["name"] == "Other Models" for w in g["windows"]}
+        self.assertEqual(other, {"other-5h": 0.0, "other-weekly": 0.0})
 
 
 if __name__ == "__main__":

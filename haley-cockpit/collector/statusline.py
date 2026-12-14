@@ -86,34 +86,53 @@ def gauge(label, used, resets_at, now_ts, width, countdown=True):
     return text
 
 
+def is_zero_usage(w):
+    """已用比例原始值剛好是 0（數值 0 或 0.0）：這種視窗不顯示。0.4 不算（畫面上寫 0%，照樣顯示）；
+    None（已重置、沒有數字）也不算，照舊顯示「已重置」。"""
+    used = w.get("used")
+    return used is not None and used == 0
+
+
 def _usage_variant(snap, now_ts, width, countdown_all):
     parts = []
     claude = snap.get("claude") or {}
     gauges = []
+    has_claude_data = False  # 有資料但全部是 0 時整段拿掉；一筆資料都沒有才寫「用量待第一次回應」
     for kind, label in (("five_hour", "5h"), ("seven_day", "7d")):
         w = claude.get(kind)
         if w:
-            gauges.append(gauge(label, w.get("used"), w.get("resetsAt"), now_ts, width, countdown=countdown_all or kind == "five_hour"))
+            has_claude_data = True
+            if not is_zero_usage(w):
+                gauges.append(gauge(label, w.get("used"), w.get("resetsAt"), now_ts, width, countdown=countdown_all or kind == "five_hour"))
     # 模型專屬的每週額度（例如 Fable），來自官方 /usage 的背景查詢
     for m in claude.get("models") or []:
-        gauges.append(gauge(f"{m.get('label')} 7d", m.get("used"), m.get("resetsAt"), now_ts, width, countdown=countdown_all))
-    parts.append("Claude " + "  ".join(gauges) if gauges else f"Claude {DIM}用量待第一次回應{RESET}")
+        has_claude_data = True
+        if not is_zero_usage(m):
+            gauges.append(gauge(f"{m.get('label')} 7d", m.get("used"), m.get("resetsAt"), now_ts, width, countdown=countdown_all))
+    if gauges:
+        parts.append("Claude " + "  ".join(gauges))
+    elif not has_claude_data:
+        parts.append(f"Claude {DIM}用量待第一次回應{RESET}")
     codex = snap.get("codex")
     if codex:
         gs = []
         for key in ("primary", "secondary"):
             w = codex.get(key)
-            if w:
+            if w and not is_zero_usage(w):
                 gs.append(gauge(window_label(w.get("windowMinutes")), w.get("used"), w.get("resetsAt"), now_ts, width,
                                 countdown=countdown_all))
         if gs:
             parts.append("Codex " + "  ".join(gs))
     # agy 的額度：每一組各一段，依 groups 的順序，格式 agy <組名> <視窗> <進度條> <比例>%（組名＝群組名稱去掉結尾的 Models）；
-    # 沒有重置時間的視窗只畫比例、不寫倒數；查不到（沒裝、沒登入、太久沒成功查詢）時 snapshot 沒有 agy，整段不出現
+    # 沒有重置時間的視窗只畫比例、不寫倒數；查不到（沒裝、沒登入、太久沒成功查詢）時 snapshot 沒有 agy，整段不出現；
+    # 用量是 0 的視窗不畫，一組的視窗全是 0 時連組名一起拿掉
     for label, windows in usage.agy_groups(snap.get("agy")):
+        shown = [w for w in windows if not is_zero_usage(w)]
+        if not shown:
+            continue
         head = f"agy {label} " if label else "agy "
         parts.append(head + "  ".join(gauge(agy_window_label(w), w.get("used"), w.get("resetsAt"), now_ts, width,
-                                            countdown=countdown_all) for w in windows))
+                                            countdown=countdown_all) for w in shown))
     return f" {DIM}│{RESET} ".join(parts)
 
 
@@ -197,8 +216,11 @@ def main():
     cols = int(os.environ.get("COLUMNS") or 120)
     now_ts = result["now"]
     # --hide-usage：帳號用量改由 VS Code 狀態列顯示時，終端機只留第 2 行
+    # 用量視窗全部是 0 時第 1 行沒有內容，這時不印（和 --hide-usage 相同，不留空白行）
     if "--hide-usage" not in args:
-        print(line_usage(result["usage"], now_ts, cols))
+        usage_text = line_usage(result["usage"], now_ts, cols)
+        if usage_text:
+            print(usage_text)
     print(line_session(data, result["counts"], cols, ctx_doc.get("limit")))
     if "--list" in args:
         print(line_list(result["sessions"], data.get("session_id"), cols))
