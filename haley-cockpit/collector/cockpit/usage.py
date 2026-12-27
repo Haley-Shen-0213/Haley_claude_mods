@@ -66,6 +66,10 @@ def record_claude(rate_limits, source=None):
         if take:
             claude[kind] = {**new, "seenAt": now_ts}
             changed = True
+        elif source == OFFICIAL and same_window:
+            # 數字沒變也是剛向伺服器確認過的，更新時間要跟著前進，讀取端才不會當成過期
+            claude[kind] = {**old, "seenAt": now_ts}
+            changed = True
     # 來源記錄裡的視窗都已過重置時間就刪掉：那個 session 之後再回報舊視窗，也會被「較舊視窗不採用」擋下
     for sid in list(sources):
         if all((v or {}).get("resetsAt", 0) < now_ts for v in sources[sid].values()):
@@ -198,6 +202,15 @@ def mark_usage_try(now_ts):
     common.write_json_atomic(USAGE_PATH, store)
 
 
+def mark_usage_unread(labels):
+    """記下官方 /usage 這次有哪幾行讀不到（空清單＝全部讀得到），狀態列據此提示，不讓舊數字看起來像新的。"""
+    store = common.read_json(USAGE_PATH, {}) or {}
+    cu = store.get("claudeUsage") or {}
+    cu["unread"] = list(labels)
+    store["claudeUsage"] = cu
+    common.write_json_atomic(USAGE_PATH, store)
+
+
 def record_agy(parsed, now_ts):
     """agy 額度的解析結果（見 agy_usage.py）寫進快取的 agy 欄位。只在查詢成功時呼叫；失敗時舊的內容原樣留著，不被覆寫。"""
     store = common.read_json(USAGE_PATH, {}) or {}
@@ -310,6 +323,7 @@ def snapshot(now_ts):
     # 模型專屬的每週額度（例如 Fable），來自官方 /usage 的背景查詢；還沒查過就是空清單
     cu = store.get("claudeUsage") or {}
     out["claude"]["models"] = []
+    out["claude"]["unread"] = cu.get("unread") or []
     for label, w in (cu.get("models") or {}).items():
         reset = w.get("resetsAt") or 0
         out["claude"]["models"].append({"label": label, "used": None if reset and reset < now_ts else w.get("used"),

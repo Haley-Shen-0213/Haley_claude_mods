@@ -474,6 +474,106 @@ class ModelUsage(unittest.TestCase):
         self.assertEqual(p["models"]["Fable"]["used"], 3.0)
         self.assertEqual(usage_fetch.parse_usage_text("沒有可解析的內容", time.time()), {"five_hour": None, "seven_day": None, "models": {}})
 
+    def _reset_text(self, item):
+        return time.strftime("%m-%d %H:%M", time.localtime(item["resetsAt"]))
+
+    def test_day_of_week_format(self):
+        """官方在 used 和 resets 之間多寫「day 4 of 7」：7 天、5 小時、單一模型三種行都讀得到比例與重置時間。"""
+        now = time.mktime((2026, 12, 28, 7, 0, 0, 0, 0, -1))
+        text = ("Current session: 11% used · resets Dec 28, 10:59am (Asia/Taipei)\n"
+                "Current week (all models): 93% used · day 4 of 7 · resets Dec 31, 6am (Asia/Taipei)\n"
+                "Current week (Fable): 91% used · resets Dec 31, 6am (Asia/Taipei)\n")
+        for sample in (text, text.replace("\n", "\r\n")):
+            p = usage_fetch.parse_usage_text(sample, now)
+            self.assertEqual((p["five_hour"]["used"], self._reset_text(p["five_hour"])), (11.0, "12-28 10:59"))
+            self.assertEqual((p["seven_day"]["used"], self._reset_text(p["seven_day"])), (93.0, "12-31 06:00"))
+            self.assertEqual((p["models"]["Fable"]["used"], self._reset_text(p["models"]["Fable"])), (91.0, "12-31 06:00"))
+            self.assertEqual(usage_fetch.unread_labels(sample, now), [])
+
+    def test_any_note_between_used_and_resets(self):
+        """used 和 resets 之間之後再多出別的說明，也讀得到。"""
+        now = time.mktime((2026, 12, 28, 7, 0, 0, 0, 0, -1))
+        for note in ("", " · day 4 of 7", " (high) · day 4 of 7 · on pace", " - 5% over plan", ", 12% left"):
+            line = f"Current week (all models): 93% used{note} · resets Dec 31, 6am (Asia/Taipei)"
+            p = usage_fetch.parse_usage_text(line, now)
+            self.assertEqual((p["seven_day"]["used"], self._reset_text(p["seven_day"])), (93.0, "12-31 06:00"), line)
+
+    def test_unread_labels(self):
+        """是用量卻讀不到數字或重置時間的行要列出來；讀得到的、和用量無關的行不列。"""
+        now = time.mktime((2026, 12, 28, 7, 0, 0, 0, 0, -1))
+        self.assertEqual(usage_fetch.unread_labels(USAGE_SAMPLE, now), [])
+        self.assertEqual(usage_fetch.unread_labels("Current plan: Max\n沒有用量", now), [])
+        self.assertEqual(usage_fetch.unread_labels("Current session: 0% used", now), [])
+        for line in ("Current week (all models): 7% left · resets Dec 31, 6am", "Current week (all models): 93% used",
+                     "Current week (all models): 93% used · resets in 3 days", "Current week (all models) - 93%"):
+            self.assertEqual(len(usage_fetch.unread_labels(line, now)), 1, line)
+        self.assertEqual(usage_fetch.unread_labels("Current session: 11% used\nCurrent week (all models): 7% left", now),
+                         ["session", "week (all models)"])
+
+    def test_broken_line_does_not_eat_next_line(self):
+        """某一行寫到一半（冒號、used 或 resets 之後就斷掉）時只有那一行讀不到，不能把下一行的內容當成自己的。"""
+        now = time.mktime((2026, 12, 28, 7, 0, 0, 0, 0, -1))
+        fable = "Current week (Fable): 91% used · resets Dec 31, 6am (Asia/Taipei)"
+        for head in ("Current week (all models): 93% used · day 4 of 7 · resets", "Current week (all models): 93% used · resets ",
+                     "Current week (all models): 93% used", "Current week (all models): 93%", "Current week (all models):", "Current week"):
+            for sep in ("\n", "\r\n", "\n\n"):
+                text = head + sep + fable
+                p = usage_fetch.parse_usage_text(text, now)
+                self.assertEqual((p["models"]["Fable"]["used"], self._reset_text(p["models"]["Fable"])), (91.0, "12-31 06:00"), text)
+                self.assertIsNone((p["seven_day"] or {}).get("resetsAt"), text)
+                self.assertEqual(len(usage_fetch.unread_labels(text, now)), 1, text)
+
+    def test_broken_line_keeps_last_good_total(self):
+        """7 天那一行缺重置時間：提示一行讀不到，總量與更新時間保留上次的，下一行的模型額度照常更新。"""
+        now = time.mktime((2026, 12, 28, 7, 0, 0, 0, 0, -1))
+        fable = "Current week (Fable): 91% used · resets Dec 31, 6am (Asia/Taipei)\n"
+        with mock.patch.object(common, "now", return_value=now):
+            self._fetch("Current week (all models): 94% used · day 4 of 7 · resets Dec 31, 6am (Asia/Taipei)\n" + fable, now)
+        with mock.patch.object(common, "now", return_value=now + 600):
+            self._fetch("Current week (all models): 93% used · day 4 of 7 · resets\n" + fable, now + 600)
+        snap = usage.snapshot(now + 600)["claude"]
+        self.assertEqual((snap["seven_day"]["used"], snap["seven_day"]["seenAt"]), (94.0, now))
+        self.assertEqual([(m["label"], m["used"], m["seenAt"]) for m in snap["models"]], [("Fable", 91.0, now + 600)])
+        self.assertEqual(snap["unread"], ["week (all models)"])
+
+    def _fetch(self, text, now):
+        done = mock.Mock(stdout=text.encode("utf-8"))
+        with mock.patch.object(usage_fetch.shutil, "which", return_value="claude"), \
+                mock.patch.object(usage_fetch.subprocess, "run", return_value=done):
+            return usage_fetch.fetch(now)
+
+    def test_same_number_still_refreshes_time(self):
+        """官方回報的數字和快取相同時，更新時間也要變成這一次；閒置 session 重畫同一個數字則不變。"""
+        reset = common.now() + 3 * 86400
+        with mock.patch.object(common, "now", return_value=reset - 200000):
+            usage.record_claude({"seven_day": {"used_percentage": 93, "resets_at": reset}}, "sl:aaaaaaaa-1111")
+        later = reset - 190000
+        with mock.patch.object(common, "now", return_value=later):
+            usage.record_claude({"seven_day": {"used_percentage": 93, "resets_at": reset}}, "sl:aaaaaaaa-1111")
+            self.assertEqual(usage.snapshot(later)["claude"]["seven_day"]["seenAt"], reset - 200000)
+            usage.record_claude({"seven_day": {"used_percentage": 93, "resets_at": reset}}, usage.OFFICIAL)
+        got = usage.snapshot(later)["claude"]["seven_day"]
+        self.assertEqual((got["used"], got["seenAt"]), (93.0, later))
+
+    def test_unread_line_is_shown_and_cleared(self):
+        """有一行讀不到：舊數字留著，但狀態列要有提示；下次讀得到提示就消失。整份都讀不到也要提示，模型額度的更新時間不前進。"""
+        now = time.mktime((2026, 12, 28, 7, 0, 0, 0, 0, -1))
+        week = "Current week (all models): 93% used · day 4 of 7 · resets Dec 31, 6am (Asia/Taipei)\n"
+        fable = "Current week (Fable): 91% used · resets Dec 31, 6am (Asia/Taipei)\n"
+
+        def line():
+            return statusline._ANSI.sub("", statusline.line_usage(usage.snapshot(now), now, 200))
+        self._fetch(week + fable, now)
+        self.assertNotIn("讀不到", line())
+        self._fetch(week.replace("93% used", "6% left") + fable, now + 1)
+        self.assertIn("93%", line())
+        self.assertIn("/usage 有 1 行讀不到", line())
+        self.assertIsNone(self._fetch("Current week (all models): 6% left\nCurrent week (Fable): 9% left\n", now + 2))
+        self.assertIn("/usage 有 2 行讀不到", line())
+        self.assertEqual(common.read_json(usage.USAGE_PATH)["claudeUsage"]["seenAt"], now + 1)
+        self._fetch(week + fable, now + 3)
+        self.assertNotIn("讀不到", line())
+
     def test_reset_rolls_into_next_year(self):
         """年底查到明年一月的重置時間，要算成明年。"""
         now = time.mktime((2026, 12, 30, 9, 0, 0, 0, 0, -1))
