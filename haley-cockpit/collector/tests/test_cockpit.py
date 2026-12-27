@@ -510,6 +510,32 @@ class ModelUsage(unittest.TestCase):
         self.assertEqual(usage_fetch.unread_labels("Current session: 11% used\nCurrent week (all models): 7% left", now),
                          ["session", "week (all models)"])
 
+    def test_broken_line_does_not_eat_next_line(self):
+        """某一行寫到一半（冒號、used 或 resets 之後就斷掉）時只有那一行讀不到，不能把下一行的內容當成自己的。"""
+        now = time.mktime((2026, 12, 28, 7, 0, 0, 0, 0, -1))
+        fable = "Current week (Fable): 91% used · resets Dec 31, 6am (Asia/Taipei)"
+        for head in ("Current week (all models): 93% used · day 4 of 7 · resets", "Current week (all models): 93% used · resets ",
+                     "Current week (all models): 93% used", "Current week (all models): 93%", "Current week (all models):", "Current week"):
+            for sep in ("\n", "\r\n", "\n\n"):
+                text = head + sep + fable
+                p = usage_fetch.parse_usage_text(text, now)
+                self.assertEqual((p["models"]["Fable"]["used"], self._reset_text(p["models"]["Fable"])), (91.0, "12-31 06:00"), text)
+                self.assertIsNone((p["seven_day"] or {}).get("resetsAt"), text)
+                self.assertEqual(len(usage_fetch.unread_labels(text, now)), 1, text)
+
+    def test_broken_line_keeps_last_good_total(self):
+        """7 天那一行缺重置時間：提示一行讀不到，總量與更新時間保留上次的，下一行的模型額度照常更新。"""
+        now = time.mktime((2026, 12, 28, 7, 0, 0, 0, 0, -1))
+        fable = "Current week (Fable): 91% used · resets Dec 31, 6am (Asia/Taipei)\n"
+        with mock.patch.object(common, "now", return_value=now):
+            self._fetch("Current week (all models): 94% used · day 4 of 7 · resets Dec 31, 6am (Asia/Taipei)\n" + fable, now)
+        with mock.patch.object(common, "now", return_value=now + 600):
+            self._fetch("Current week (all models): 93% used · day 4 of 7 · resets\n" + fable, now + 600)
+        snap = usage.snapshot(now + 600)["claude"]
+        self.assertEqual((snap["seven_day"]["used"], snap["seven_day"]["seenAt"]), (94.0, now))
+        self.assertEqual([(m["label"], m["used"], m["seenAt"]) for m in snap["models"]], [("Fable", 91.0, now + 600)])
+        self.assertEqual(snap["unread"], ["week (all models)"])
+
     def _fetch(self, text, now):
         done = mock.Mock(stdout=text.encode("utf-8"))
         with mock.patch.object(usage_fetch.shutil, "which", return_value="claude"), \
