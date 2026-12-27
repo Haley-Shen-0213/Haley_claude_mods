@@ -17,8 +17,12 @@ LOCK_STALE = 90      # 秒：鎖檔超過這麼久，視為上一次抓到一半
 RUN_TIMEOUT = 45
 LOCK_PATH = os.path.join(common.DATA_DIR, "usage-refresh.lock")
 # 例：Current week (Fable): 36% used · resets Oct 22, 5:59am (Asia/Taipei)
-LINE = re.compile(r"^\s*Current\s+(?P<label>[^:\r\n]+?)\s*:\s*(?P<pct>\d+(?:\.\d+)?)\s*%\s*used"
-                  r"(?:\s*[·•|-]\s*resets\s+(?P<reset>[^\r\n]+?))?\s*$", re.M | re.I)
+#     Current week (all models): 93% used · day 4 of 7 · resets Dec 31, 6am (Asia/Taipei)
+# used 和 resets 之間官方會再加別的說明（例如 day 4 of 7），所以中間寫什麼都接受
+LINE = re.compile(r"^\s*Current\s+(?P<label>[^:\r\n]+?)\s*:\s*(?P<pct>\d+(?:\.\d+)?)\s*%\s*used\b"
+                  r"(?:[^\r\n]*?\bresets\s+(?P<reset>[^\r\n]+?)|[^\r\n]*?)\s*$", re.M | re.I)
+# 看起來是用量的行，不管後面讀不讀得懂；用來找出 LINE 讀不到的行
+USAGE_LINE = re.compile(r"^[ \t]*Current[ \t]+(?P<label>(?:session|week)\b[^:\r\n]*)[^\r\n]*", re.M | re.I)
 RESET = re.compile(r"(?P<mon>[A-Za-z]{3})[a-z]*\s+(?P<day>\d{1,2})\s*,?\s*(?P<h>\d{1,2})(?::(?P<m>\d{2}))?\s*(?P<ap>[ap]m)", re.I)
 TZ = re.compile(r"\(([^)]+)\)\s*$")
 # 月份名稱不用 strptime：它會跟著系統語系走，繁體中文系統上讀不到英文月份
@@ -74,6 +78,19 @@ def parse_usage_text(text, now_ts):
     return out
 
 
+def unread_labels(text, now_ts):
+    """是用量、但讀不出可用數字的行，回傳它們的名稱（例如 week (all models)）；全部讀得到就是空清單。
+    5 小時與 7 天沒有重置時間就不會寫進快取，也算讀不到；5 小時用量是 0 時可能本來就沒有重置時間，不算。"""
+    out = []
+    for m in USAGE_LINE.finditer(text or ""):
+        p = parse_usage_text(m.group(0), now_ts)
+        five, seven = p["five_hour"], p["seven_day"]
+        ok = p["models"] or (five and (five["resetsAt"] or not five["used"])) or (seven and seven["resetsAt"])
+        if not ok:
+            out.append(m.group("label").strip())
+    return out
+
+
 def fetch(now_ts=None):
     """執行官方 /usage 並寫進快取；成功回傳解析結果，失敗回傳 None。"""
     now_ts = now_ts or common.now()
@@ -88,7 +105,10 @@ def fetch(now_ts=None):
                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except (OSError, subprocess.SubprocessError):
         return None
-    parsed = parse_usage_text(p.stdout.decode("utf-8", "replace"), now_ts)
+    text = p.stdout.decode("utf-8", "replace")
+    parsed = parse_usage_text(text, now_ts)
+    if USAGE_LINE.search(text):
+        usage.mark_usage_unread(unread_labels(text, now_ts))
     if not (parsed["five_hour"] or parsed["seven_day"] or parsed["models"]):
         return None
     usage.record_usage_text(parsed, now_ts)

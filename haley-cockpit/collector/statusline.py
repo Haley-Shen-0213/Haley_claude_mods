@@ -109,6 +109,10 @@ def _usage_variant(snap, now_ts, width, countdown_all):
         has_claude_data = True
         if not is_zero_usage(m):
             gauges.append(gauge(f"{m.get('label')} 7d", m.get("used"), m.get("resetsAt"), now_ts, width, countdown=countdown_all))
+    # 官方 /usage 有讀不到的行（多半是官方改了格式）：畫面上的數字可能是舊的，要讓人看得到
+    unread = claude.get("unread") or []
+    if unread:
+        gauges.append(f"{YELLOW}/usage 有 {len(unread)} 行讀不到，數字可能過期{RESET}")
     if gauges:
         parts.append("Claude " + "  ".join(gauges))
     elif not has_claude_data:
