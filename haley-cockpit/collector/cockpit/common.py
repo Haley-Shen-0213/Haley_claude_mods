@@ -1,10 +1,16 @@
 # 路徑： collector\cockpit\common.py
 # 駕駛艙共用工具：資料夾位置、ISO 時間換算、原子寫檔、讀檔尾，以及停滯門檻設定值。
 import calendar
+import contextlib
 import json
 import os
 import re
 import time
+
+try:
+    import msvcrt
+except ImportError:  # 非 Windows：沒有這種檔案鎖，file_lock 直接放行
+    msvcrt = None
 
 HOME = os.path.expanduser("~")
 CLAUDE_DIR = os.path.join(HOME, ".claude")
@@ -54,20 +60,54 @@ def read_json(path, default=None):
         return default
 
 
-def write_json_atomic(path, obj):
-    """先寫暫存檔再取代：多個 session 的狀態列會同時讀寫同一份快取，半寫入的檔案會讓別人讀到壞 JSON。"""
+@contextlib.contextmanager
+def file_lock(path, wait):
+    """跨程序的鎖：同一時間只有一個程序拿得到，最多等 wait 秒；拿到交出 True，等不到交出 False。
+    鎖的是檔案的第 1 個位元組，程序結束（包括當掉）時 Windows 會自動放開，不會留下過期的鎖。"""
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        fd = os.open(path, os.O_CREAT | os.O_RDWR)
+    except OSError:
+        yield False
+        return
+    got = msvcrt is None
+    try:
+        end = time.monotonic() + wait
+        while not got:
+            try:
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                got = True
+            except OSError:
+                if time.monotonic() >= end:
+                    break
+                time.sleep(0.005)
+        yield got
+    finally:
+        if got and msvcrt:
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        os.close(fd)
+
+
+def write_json_atomic(path, obj, tries=1):
+    """先寫暫存檔再取代：多個 session 的狀態列會同時讀寫同一份快取，半寫入的檔案會讓別人讀到壞 JSON。寫成功回傳 True。"""
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = f"{path}.{os.getpid()}.tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(obj, f, ensure_ascii=False, separators=(",", ":"))
-    try:
-        os.replace(tmp, path)
-    except OSError:
-        # Windows 上對方正好開著目標檔時取代會失敗；這次放棄即可，下次呼叫再寫。
+    for left in range(tries - 1, -1, -1):
         try:
-            os.remove(tmp)
+            os.replace(tmp, path)
+            return True
         except OSError:
-            pass
+            # Windows 上對方正好開著目標檔時取代會失敗；試完 tries 次還不行就放棄，下次呼叫再寫。
+            if left:
+                time.sleep(0.005)
+    try:
+        os.remove(tmp)
+    except OSError:
+        pass
+    return False
 
 
 def read_tail_lines(path, max_bytes=256 * 1024):
