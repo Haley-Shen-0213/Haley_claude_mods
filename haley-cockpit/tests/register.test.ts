@@ -627,6 +627,57 @@ test('技能清單：設定打開「也列 agy 的 skills」才帶 --agy，且�
   await ui.unmount()
 })
 
+test('技能清單：agy 專案層依資料夾分段、同名各自展開；內建預設收合，點標題才列出', async ($, on) => {
+  const calls = newCalls()
+  const near = 'D:\\work\\alpha\\.agents\\skills'
+  const top = 'D:\\work\\.agents\\skills'
+  calls.skills = {
+    ...SKILLS,
+    agyDir: 'C:\\Users\\tester\\.gemini\\config\\skills',
+    agyProjectDirs: [near, top],
+    agyBuiltinDir: 'C:\\Users\\tester\\.gemini\\antigravity-cli\\builtin\\skills',
+    skills: [
+      ...SKILLS.skills,
+      { name: 'fake-check', folder: 'fake-check', description: '近的那一份', source: 'agyProject', dir: near, path: `${near}\\fake-check`, error: null },
+      { name: 'fake-check', folder: 'fake-check', description: '根目錄那一份', source: 'agyProject', dir: top, path: `${top}\\fake-check`, error: null },
+      { name: 'fake-builtin', folder: 'fake-builtin', description: '虛構的內建技能', source: 'agyBuiltin', dir: 'x', path: 'x', error: null },
+    ],
+  }
+  world(on, calls)
+  await $.command.run(cmd('skill-board'))
+  const ui = await $.ui.mount({ plugin: 'haley-cockpit', surface: 'terminal', component: 'Pane', requestId: 'skill-board', props: paneProps('技能清單') })
+  expect(await ui.find({ type: 'Text', text: /agy 專案層（選配） 2 個/ })).toBeDefined()
+  await ui.press({ key: `skill:agyProject:${top}\\fake-check` })
+  expect(await ui.find({ type: 'Text', text: /根目錄那一份/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /近的那一份/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /▶ agy 內建（選配） 1 個/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /fake-builtin/ })).toBeUndefined()
+  await ui.press({ key: 'group:agyBuiltin' })
+  await ui.press({ key: 'skill:agyBuiltin:fake-builtin' })
+  expect(await ui.find({ type: 'Text', text: /虛構的內建技能/ })).toBeDefined()
+  await ui.press({ key: 'group:agyBuiltin' })
+  expect(await ui.find({ type: 'Text', text: /fake-builtin/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('技能清單：agy 專案層沒有資料夾時說明；沒打開選配時三組都不畫', async ($, on) => {
+  const calls = newCalls()
+  calls.skills = { ...SKILLS, agyProjectDirs: [], agyBuiltinDir: null }
+  world(on, calls)
+  await $.command.run(cmd('skill-board'))
+  const props = { plugin: 'haley-cockpit', surface: 'terminal', component: 'Pane', requestId: 'skill-board', props: paneProps('技能清單') } as const
+  const ui = await $.ui.mount(props)
+  expect(await ui.find({ type: 'Text', text: /agy 專案層（選配） 0 個/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /沒有 .agents\/skills/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /agy 內建/ })).toBeUndefined()
+  await ui.unmount()
+  calls.skills = SKILLS
+  await $.command.run(cmd('skill-board'))
+  const off = await $.ui.mount(props)
+  expect(await off.find({ type: 'Text', text: /agy 專案層/ })).toBeUndefined()
+  await off.unmount()
+})
+
 test('/cockpit-version：顯示版本、安裝方式、更新模式與上次查到的最新版；check 才帶 --check', { options: { updateMode: '可選' } }, async ($, on) => {
   const calls = newCalls()
   calls.version = { kind: 'marketplace', marketplace: 'haley-claude-mods', installed: '1.3.0', latest: '1.3.1', available: true, checkedAt: NOW_S - 600, error: null, now: NOW_S, tzOffset: 28800 }

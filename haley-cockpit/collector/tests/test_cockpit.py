@@ -1298,6 +1298,61 @@ class Skills(unittest.TestCase):
         self.assertEqual([s["source"] for s in out["skills"]], ["user"])
         self.assertTrue(out["agyDir"].endswith(os.path.join("config", "skills")))
 
+    def test_agy_project_layer(self):
+        """agy 專案層：從入口資料夾往上到 repo 根目錄為止，近的在前，四種資料夾名稱都認；根目錄以上的不讀。"""
+        home = os.path.join(self.base, "home_agy_project")
+        outer = os.path.join(self.base, "outer")
+        repo = os.path.join(outer, "repo")
+        entry = os.path.join(repo, "sub", "deep")
+        os.makedirs(entry)
+        os.makedirs(os.path.join(repo, ".git"))
+        near, top, alt = os.path.join(entry, ".agents", "skills"), os.path.join(repo, ".agents", "skills"), os.path.join(repo, "_agent", "skills")
+        self._skill(near, "same-name", "---\nname: same-name\ndescription: 近的\n---\n")
+        self._skill(top, "same-name", "---\nname: same-name\ndescription: 根目錄的\n---\n")
+        self._skill(alt, "alt-name", "---\nname: alt-name\n---\n")
+        self._skill(os.path.join(outer, ".agents", "skills"), "outside", "---\nname: outside\n---\n")
+        with mock.patch.object(common, "CLAUDE_DIR", os.path.join(home, ".claude")), \
+                mock.patch.object(os.path, "expanduser", lambda p: home if p == "~" else p):
+            out = skills.collect(entry, include_agy=True)
+            off = skills.collect(entry)
+        self.assertEqual(out["agyProjectDirs"], [near, top, alt])
+        self.assertEqual([(s["dir"], s["name"], s["description"]) for s in out["skills"] if s["source"] == "agyProject"],
+                         [(near, "same-name", "近的"), (top, "same-name", "根目錄的"), (alt, "alt-name", "")])
+        self.assertIsNone(off["agyProjectDirs"])
+        self.assertEqual(off["skills"], [])
+
+    def test_agy_project_layer_outside_repo(self):
+        """不在 repo 內：只看入口資料夾，不往上找；worktree 的 .git 是檔案，也算 repo 根目錄。"""
+        outer = os.path.join(self.base, "plain")
+        entry = os.path.join(outer, "work")
+        os.makedirs(entry)
+        up = os.path.join(outer, ".agents", "skills")
+        self._skill(up, "up", "---\nname: up\n---\n")
+        self.assertEqual(skills.agy_project_dirs(entry), [])
+        own = os.path.join(entry, ".agents", "skills")
+        os.makedirs(own)
+        self.assertEqual(skills.agy_project_dirs(entry), [own])
+        with open(os.path.join(outer, ".git"), "w", encoding="utf-8") as f:
+            f.write("gitdir: x\n")
+        self.assertEqual(skills.agy_project_dirs(entry), [own, up])
+        self.assertEqual(skills.agy_project_dirs(None), [])
+
+    def test_agy_builtin_layer(self):
+        """agy 內建：打開選配才讀 ~/.gemini/antigravity-cli/builtin/skills；資料夾不存在時不報錯。"""
+        home = os.path.join(self.base, "home_agy_builtin")
+        root = os.path.join(self.base, "proj_none")
+        folder = os.path.join(home, ".gemini", "antigravity-cli", "builtin", "skills")
+        with mock.patch.object(common, "CLAUDE_DIR", os.path.join(home, ".claude")), \
+                mock.patch.object(os.path, "expanduser", lambda p: home if p == "~" else p):
+            missing = skills.collect(root, include_agy=True)
+            self._skill(folder, "fake-builtin", "---\nname: fake-builtin\ndescription: 虛構的內建技能\n---\n")
+            out = skills.collect(root, include_agy=True)
+            off = skills.collect(root)
+        self.assertEqual((missing["agyBuiltinDir"], missing["skills"]), (folder, []))
+        self.assertEqual([(s["source"], s["name"], s["description"]) for s in out["skills"]], [("agyBuiltin", "fake-builtin", "虛構的內建技能")])
+        self.assertIsNone(off["agyBuiltinDir"])
+        self.assertEqual(off["skills"], [])
+
     def test_entry_same_as_user_not_listed_twice(self):
         home = os.path.join(self.base, "home2")
         self._skill(os.path.join(home, ".claude", "skills"), "a", "---\nname: a\n---\n")
