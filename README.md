@@ -1,27 +1,24 @@
 # Haley Claude Mods
 
-自製的 Claude Code mods 與配套工具（非官方）。目前收錄：
+給在 Windows 上同時開很多個 Claude Code、Codex、agy（Antigravity CLI）session 的人：在一個畫面看到每個 session 的進度與帳號用量，點一下就切過去。自製工具，非官方。
 
 | 資料夾 | 是什麼 |
 |---|---|
-| [`haley-cockpit/`](haley-cockpit/) | Claude Code mod「駕駛艙」：本機所有 Claude／Codex／agy（Antigravity CLI）session 的總覽與帳號用量（含 Fable、agy 額度）、可快速切換的 session 清單（VS Code 或 Windows Terminal）、子代理與工作流程、編輯熱點、讀取紀錄、回合時間軸、git worktree、專案檔案樹；一個指令開啟全部面板；另附一支狀態列程式 |
-| [`vscode-session-switch/`](vscode-session-switch/) | 配套的 VS Code 擴充：狀態列右側顯示用量；右側欄「Claude 駕駛艙」每個 session 一條進度條，名稱和終端機分頁相同，點一下切到該終端機（VS Code 或 Windows Terminal） |
+| [`haley-cockpit/`](haley-cockpit/) | Claude Code mod「駕駛艙」：八個面板、session 切換指令，另附一支狀態列程式 |
+| [`vscode-session-switch/`](vscode-session-switch/) | 配套的 VS Code 擴充（選用）：狀態列顯示用量，右側欄列出每個 session 的進度，點一下切到該終端機 |
 
-> ⚠️ **使用前請先讀完下方〈免責聲明〉。** 這是個人工具，不是官方產品。
+> ⚠️ **使用前請先讀完〈[免責聲明](#免責聲明)〉。** 這是個人工具，不是官方產品；它會在本機讀取你的 session 紀錄檔。
 
-## 免責聲明
+## 現況
 
-1. **非官方**：本專案是個人自製的工具，與 Anthropic、OpenAI、Microsoft、Google 沒有任何關係，也未經它們審核、認可或背書。Claude、Claude Code、Codex、ChatGPT、Visual Studio Code、Antigravity 等名稱與商標屬於各自的所有者。
-2. **API 可能變動**：Claude Code 的 mod（函式掛鉤外掛）API 目前是搶先體驗（early access），官方註明各版本之間可能變動而不另行通知。本專案只在這個環境測試過：Windows 11、Claude Code 2.1.301／2.1.302／2.1.317、Codex CLI 0.163、agy 1.5.29、VS Code 1.138、Python 3.13。其他版本或平台可能部分或完全無法運作。
-3. **依現狀提供，不負擔保責任**：本專案依「現狀」提供，不附任何明示或默示的保證，包括但不限於適售性、特定用途適用性與不侵權。因使用或無法使用本專案而產生的任何直接或間接損失，例如資料遺失、帳號用量或費用消耗、工作中斷、設定檔損壞，作者概不負責；使用風險由使用者自行承擔。[MIT 授權條款](LICENSE)中的免責條款同樣適用，以英文原文為準。
-4. **會讀取你的 session 紀錄**：為了顯示進度，本工具會在你的電腦上讀取 Claude Code 與 Codex 的 session 紀錄檔（`~/.claude/projects/`、`~/.codex/sessions/` 等），以及 agy 的對話摘要資料庫、日誌與步驟紀錄（`~/.gemini/antigravity-cli/`），這些檔案可能含有你的程式碼、提示與 AI 回覆。所有解析都在本機進行：本工具自己不連網、不上傳，也不修改那些紀錄檔（間接例外有三個：為了顯示 Fable 這類模型專屬額度，背景每 5 分鐘會執行一次官方的 `claude -p /usage` 指令；為了顯示 agy 的額度，背景每 5 分鐘會執行一次官方的 `agy usage --json` 指令，agy 自己每次執行會在 `~/.gemini/antigravity-cli/log/` 留一份日誌；開啟自動更新時，開啟 mod 會執行官方的 `claude plugin marketplace update` 與 `claude plugin update`。連網的都是官方程式，本工具只解析它們印出的文字，不碰你的登入憑證）。面板會在畫面上顯示 session 標題與待辦項目的文字，檔案樹會顯示你的資料夾與檔名，在共用螢幕、錄影或受管理的電腦上使用前，請自行評估風險。完整清單見〈會讀寫哪些檔案〉。
-5. **會操作你的視窗**：點選切換到 Windows Terminal 裡的 session 時，本工具會用 Windows 的 UI Automation 讀取 Windows Terminal 視窗的分頁名稱、選取對應的分頁並把視窗帶到前景。只在你主動點選或輸入 `/go` 時才會執行；找不到唯一對應的分頁時不會亂選。
-6. **數字是推算的**：用量百分比、重置倒數、預估剩餘時間與停滯判斷，都是依本機紀錄，以及各 session 最近一次收到的回應推算，可能落後，也可能與官方顯示不同。請以官方介面（例如 Claude Code 的 `/usage`）為準，不要依這些數字做計費或排程決策。
-7. **不保證維護**：本專案可能隨時停止更新，也可能不經通知修改或移除功能。
+- 可以使用：面板、狀態列、VS Code 擴充都能用，只支援 Windows。最後核對日期：2026-12-28。
+- 還不支援：`/turn-timeline` 看不了 Codex 的 session（[#26](https://github.com/Haley-Shen-0213/Haley_claude_mods/issues/26)）；技能清單只列 agy 使用者層的 skills（[#24](https://github.com/Haley-Shen-0213/Haley_claude_mods/issues/24)、[#25](https://github.com/Haley-Shen-0213/Haley_claude_mods/issues/25)）。
+- 最新版本：[Releases](https://github.com/Haley-Shen-0213/Haley_claude_mods/releases)。
+- 進度：[計畫表](docs/計畫表.yaml)與[工單](https://github.com/Haley-Shen-0213/Haley_claude_mods/issues)。看板沒有公開。
 
-## haley-cockpit（Claude Code mod）
+## 功能
 
-### 功能
+### 面板與指令
 
 | 指令 | 面板內容 |
 |---|---|
@@ -38,7 +35,9 @@
 | `/file-tree` | 專案檔案樹：點資料夾展開，點檔名或「複製」複製路徑（絕對或相對）。<br><br><img src="docs/acceptance/02-file-tree.png" alt="/file-tree：專案檔案樹" width="720"> |
 | `/skill-board` | 技能清單：列出使用者層（`~/.claude/skills`）與入口資料夾層（開 session 的資料夾底下 `.claude/skills`）的 skills，點一列展開或收合描述。設定打開「技能清單：也列 Codex 的 skills」時，另外列出 `~/.agents/skills`；打開「技能清單：也列 agy 的 skills」時，另外列出 agy 的使用者層 `~/.gemini/config/skills`（兩個都預設關）。 |
 
-狀態列（選用，`haley-cockpit/collector/statusline.py`）：
+數字怎麼算、有哪些推定，寫在〈[判斷規則](#判斷規則)〉。
+
+### 狀態列（選用）
 
 ```
 Claude 5h █████▍░░░░ 54% 2時12分後重置  7d ████▎░░░░░ 43% 4天22時後重置  Fable 7d ███▊░░░░░░ 38% │ Codex 7d ███▌░░░░░░ 35%
@@ -46,35 +45,31 @@ ctx ███▍░░░░░░ 34% /400k · $3.42 │ session 5：執行中 
 1:○ 甲專案  2:● 乙專案  3:○ 丙專案  4:● 丁專案  5:● 戊專案
 ```
 
-用量顏色：低於 50% 綠、50～80% 黃、超過 80% 紅（面板相同）。用量是 0% 的視窗不顯示，整組都是 0% 時連組名不顯示（原始值剛好是 0 才隱藏，0.4% 這類畫面上寫 0% 的照樣顯示；重置後還沒有新數字的「已重置」也照舊顯示；全部視窗都是 0% 時整個第 1 行不印）。第 1 行最後在有 agy 額度時，每一組多一段，依 agy 給的順序，例如 `│ agy Gemini 5h ████▍░░░░░ 44%  7d ██▌░░░░░░░ 25% │ agy Claude and GPT 5h █░░░░░░░░░ 12%  7d ▍░░░░░░░░░ 4%`（格式是 `agy <組名> <視窗> <進度條> <比例>%`，組名是群組名稱去掉結尾的 `Models`；沒有重置時間的視窗只畫比例、不寫倒數；放不下時和其他用量一樣先拿掉重置倒數、再縮短進度條，縮到最短仍放不下就維持最短的寫法，每一組都保留）；查不到 agy 額度時整段不出現。指令最後可加旗標：`--list` 多顯示一行「編號:狀態點 名稱」的 session 清單（目前這個 session 加粗，放不下的收成 `+N`，搭配 `/go 編號` 快速切換）；`--hide-usage` 不顯示用量那一行，適合已經用 VS Code 擴充在狀態列右側看用量的人。
+- 顏色：低於 50% 綠、50～80% 黃、超過 80% 紅（面板相同）。
+- 用量是 0% 的視窗不顯示，整組都是 0% 時連組名也不顯示。原始值剛好是 0 才隱藏，0.4% 這類畫面上寫 0% 的照樣顯示；重置後還沒有新數字的「已重置」也照舊顯示。全部視窗都是 0% 時，整個第 1 行不印。
+- 有 agy 額度時，第 1 行最後每一組多一段，例如 `│ agy Gemini 5h ████▍░░░░░ 44%  7d ██▌░░░░░░░ 25% │ agy Claude and GPT 5h █░░░░░░░░░ 12%  7d ▍░░░░░░░░░ 4%`。組名是群組名稱去掉結尾的 `Models`；沒有重置時間的視窗只畫比例；查不到 agy 額度時整段不出現。
+- 放不下時先拿掉重置倒數，再縮短進度條；縮到最短仍放不下，就維持最短的寫法。
+- 指令最後可加旗標：`--list` 多顯示一行「編號:狀態點 名稱」的 session 清單，目前這個 session 加粗，放不下的收成 `+N`，搭配 `/go 編號` 快速切換；`--hide-usage` 不顯示用量那一行，適合已經用 VS Code 擴充看用量的人。
 
-### 判斷規則
+### VS Code 擴充（選用）
 
-- **執行中／閒置**：Claude 看 `~/.claude/sessions/<pid>.json` 的狀態；Codex 看最後一個任務事件是不是 `task_started`；agy 看對話摘要資料庫的 `status`（`RUNNING` 或 `IDLE`），剛開、還沒開始對話的算閒置。
-- **停滯**：執行中，但超過門檻（預設 10 分鐘，可在 `/config` 調整）沒有新紀錄。
-- **預估剩餘時間**：有待辦清單時，依「已耗時 ÷ 已完成 × 未完成」估算；沒有清單顯示「無計畫」。沒有清單但有工作流程在跑時，進度改看代理的完成數。
-- **名稱與標題**：Claude 取自紀錄檔裡 Claude Code 自己產生的標題，`/rename` 取過名字的以自訂名稱為準；在 VS Code 終端機裡的 session，名稱用終端機分頁名稱（需要 VS Code 擴充）。Codex 取自 `~/.codex/session_index.jsonl` 的 thread 名稱。agy 取自對話摘要資料庫的標題。
-- **context 比例**：最後一次請求的輸入 token（含快取）除以上限，旁邊標上限（例：`84% /400k`）；上限是自動壓縮門檻，沒開自動壓縮時是模型上限，與官方狀態列的 `used_percentage` 同一個基準。狀態列輸入只給模型上限、沒給門檻，所以由同一份輸入的 token 數 ÷ 比例反推：比例是整數，一次只能算出一個區間，同一個 session 多次回報取交集，區間夠窄（比例約 10% 以上）才定出上限，取區間內最整的數；還推不出來時只顯示比例。總覽與 VS Code 側欄用同一個上限，欄寬不夠時上限寫在面板下方說明。剛 `/compact` 完、下一次請求之前留白。agy 找不到可靠的 context 上限，只顯示最後一次模型回應的輸入 token 數（`input_tokens`＋`cache_read_tokens`，例如 `182k`），不顯示比例。
-- **agy 的回合**：讀對話的步驟紀錄 `brain/<對話 id>/.system_generated/logs/transcript.jsonl`（一列一個步驟），只取步驟編號、種類、狀態、時間、token 數與工具呼叫的筆數。種類是 `USER_INPUT` 的步驟開始一回合，其他步驟依步驟編號歸到它前面最近的使用者輸入（步驟偶爾不照編號順序寫入）。呼叫數＝模型回應（`PLANNER_RESPONSE`）的次數；工具次數＝這些回應裡的工具呼叫筆數；回合裡有 `ERROR_MESSAGE` 步驟標為錯誤。最後一回合是否執行中看對話摘要資料庫的 `status`。只在面板（`/session-board`、`/turn-timeline`）解析，狀態列不讀步驟紀錄。
-- **用量**：每個 session 只知道自己最近一次回應時的數字，閒置 session 的狀態列仍會一直重畫舊數字。本工具記住每個 session 上次回報的值，值有變才代表剛收到新回應並採用，比原本低也照用（例如用了清除券之後）；值沒變的不採用。session 第一次回報時分不出新舊，比目前的數字高才採用；所以用量降低後才新開的 session，低數字最慢等下一次官方查詢（約 5 分鐘）才會出現。用量快取讀不到時不寫入、保留舊內容；內容壞掉時把壞檔改名留著再重建，兩種情況狀態列都會提示。用量是 0% 的視窗不顯示，整組都是 0% 時連組名不顯示（狀態列與 `/session-board` 相同；只影響畫面，用量快取照常記錄）。Codex 的額度從最近修改的紀錄檔讀，VS Code、子代理裡的 Codex 也算。Fable 這類模型專屬額度，由背景定期執行官方 `/usage` 取得（見免責聲明第 4 點）；同一次也更新 5 小時與 7 天，數字沒變時照樣更新時間。`/usage` 有用量的行讀不到（例如官方改了格式）時，狀態列的 Claude 那段最後會寫「/usage 有 N 行讀不到，數字可能過期」；讀不到的是 5 小時或 7 天時舊數字照留，是單一模型時先不顯示那個模型。
-- **讀取紀錄**：分段讀到檔尾也算完整（行數取聯集）；Grep／Glob 只有搜尋條件，只計次數；Bash／PowerShell 是從指令文字推測，腳本裡讀的檔看不到，也可能多列。讀過不等於讀懂，只表示內容進過 context。
-- **工作流程的代理**：官方的子代理清單不含工作流程派出的代理，所以直接讀 session 資料夾底下各代理的描述檔與對話紀錄；最後一列是結束回合的結果就算完成。
-- **Codex 的對應**：Codex 紀錄檔沒有程序編號，改用「codex.exe 啟動時間與 rollout 檔名時間相差 15 秒內」對應；用 `codex resume` 接續的舊 session 可能對應不到。
-- **agy 的對應**：agy 的命令列沒有對話 id，改用 agy 自己的日誌：每個 agy 程序寫一份 `log/cli-<啟動時間>.log`，開頭記著程序編號，建立或接續對話時記著對話 id。以「檔名時間與 agy.exe 啟動時間相差 15 秒內、日誌裡的程序編號相同」找到日誌，取最後一個對話 id；再看那個對話的鎖檔（`presence/<id>.lock`）是否被鎖住來核對，沒被鎖住就不採用。日誌對不到的程序只剩一個、沒人認領的被鎖對話也只剩一個時，用排除法配對；其他情況顯示「未對應」。檢查鎖檔只開檔讀 1 個位元組後立刻關閉，自己不上鎖，不影響 agy 取得或釋放鎖。
-- **agy 額度**：背景最多每 5 分鐘執行一次官方 `agy usage --json`（本機指令，不呼叫模型、不開對話），解析各群組的 5 小時與每週額度，已用比例＝1−剩餘比例（`remaining_fraction`），寫進用量快取的 `agy` 欄位。狀態列、`/session-board` 與 VS Code（狀態列、滑鼠說明、側欄）依 agy 給的順序顯示每一組的 5 小時與 7 天，每組前面標組名（群組名稱去掉結尾的 ` Models`，例如 `Gemini`、`Claude and GPT`）；沒有重置時間的視窗（例如沒用過的群組）只顯示比例，不顯示重置時間。VS Code 的狀態列位置有限，每組最多顯示前兩個視窗、最多三組，放不下的在滑鼠說明與側欄看得到。快取的 `windows` 欄位只為舊的讀取端保留（Gemini 那一組，沒有就第一組），畫面讀 `groups`。重置時間已過的視窗顯示「已重置」，要等下一次查詢。找不到 `agy`、執行逾時（45 秒）、結束碼不是 0、輸出解析不了、沒登入時不寫入任何額度數字，也不影響 Claude、Codex 的用量；最近一次成功查詢超過 30 分鐘（例如一直查不到）就整段不顯示。這個查詢與 Claude 的 `/usage` 背景查詢各用自己的鎖檔與時間戳，互不阻擋。
-- **編號**：依 session 啟動時間固定編號，與狀態無關；`/go`、狀態列、各面板是同一套。
-- **不列入總覽的 session**：不在終端機裡的（例如 VS Code 的 Claude 面板在背景開的），點了也切不過去。
-- **切換 Windows Terminal 分頁**：依分頁名稱對應 session 標題；分頁被改過名時用排除法或啟動順序推定（會註明），推定不出唯一一個就不切。只認 Windows Terminal；Windows 不允許背景程式搶前景，視窗不一定能自動帶到最前面。
+狀態列右側顯示用量；右側欄「Claude 駕駛艙」每個 session 一條進度條，名稱和終端機分頁相同，點一下切到該終端機（VS Code 或 Windows Terminal）。完整說明見 [`vscode-session-switch/README.md`](vscode-session-switch/README.md)。
+
+## 安裝與啟動
+
+不需要 `.env`，也不需要任何金鑰。
 
 ### 需求
 
 - Windows 10／11（偵測程序用的是 Windows API；在其他系統目前讀不到任何 session）
-- Claude Code 2.1.287 以上（mod API；測試於 2.1.301、2.1.302、2.1.317）
+- Claude Code 2.1.287 以上（mod API）
 - Python 3.10 以上（只用標準函式庫，不需安裝套件）
 - Windows PowerShell 5.1（Windows 內建；切換 Windows Terminal 分頁時使用）
 - 選用：Codex CLI（顯示 Codex 的 session 與額度）、agy（Antigravity CLI，顯示 agy 的 session 與額度）、VS Code（點一列切換 VS Code 終端機）、Windows Terminal（點一列切換分頁）
 
-### 安裝
+最近一次核對（2026-12-28）用的版本：Windows 11、Claude Code 2.1.358、Codex CLI 0.180.0、agy 1.6.4、VS Code 1.151.1、Python 3.15.2。自動測試另外在 Python 3.13 執行。
+
+### 安裝 mod
 
 **方法一：從本 repo 安裝。** 在 Claude Code 的提示列輸入：
 
@@ -96,7 +91,11 @@ claude plugin install haley-cockpit --marketplace Haley-Shen-0213/Haley_claude_m
 }
 ```
 
-**設定**（`/config` 裡 haley-cockpit 的欄位）：
+裝好後新開一個 session，輸入 `/cockpit`，看得到面板就是成功。
+
+### 設定
+
+在 `/config` 裡 haley-cockpit 的欄位：
 
 - `stallMinutes`：停滯門檻（分鐘），預設 10；狀態列也讀這個值。
 - `python`：執行收集程式用的 Python，預設 `python`；不在 PATH 上時填完整路徑。
@@ -105,7 +104,9 @@ claude plugin install haley-cockpit --marketplace Haley-Shen-0213/Haley_claude_m
 - `skillsAgy`（技能清單：也列 agy 的 skills）：預設關；只列 agy 的使用者層 `~/.gemini/config/skills`。
 - `cockpitBoard`、`cockpitAgents`、`cockpitEdits`、`cockpitReads`、`cockpitTurns`、`cockpitWorktrees`、`cockpitTree`、`cockpitSkills`（/cockpit 開啟：各面板）：預設全開；用 `/cockpit-config` 切換最方便。
 
-**自動更新（v1.2.0 起，只對方法一）**：
+### 自動更新
+
+v1.2.0 起提供，只對方法一有效：
 
 - 用方法一安裝後第一次開啟 mod，會問你要不要開啟自動更新；不選或關掉視窗就維持「不問不做」。之後在 `/config` 的「更新模式」修改。
 - 「可選」：開啟 mod 時發現新版會先問你；「全自動」：直接更新並提示。新版在執行 `/reload-plugins` 或重開 session 後生效。
@@ -116,7 +117,9 @@ claude plugin install haley-cockpit --marketplace Haley-Shen-0213/Haley_claude_m
 
 <img src="docs/acceptance/08-update-mode.png" alt="Claude 桌面版的外掛設定：Haley cockpit 1.2.0 來自 haley-claude-mods，更新模式三選一" width="720">
 
-**狀態列（選用）**：先開啟一次 Claude Code 讓 mod 載入（v1.2.0 起，mod 每次載入都會在 `~/.claude/haley-cockpit/statusline_launcher.py` 寫一支啟動程式，指向目前載入的版本），再在 `~/.claude/settings.json` 加入下面這段，`C:/Users/你的帳號` 換成你的使用者資料夾並使用正斜線（Windows 上 Claude Code 會經 Git Bash 執行這個指令）：
+### 裝狀態列（選用）
+
+先開啟一次 Claude Code 讓 mod 載入（v1.2.0 起，mod 每次載入都會在 `~/.claude/haley-cockpit/statusline_launcher.py` 寫一支啟動程式，指向目前載入的版本），再在 `~/.claude/settings.json` 加入下面這段，`C:/Users/你的帳號` 換成你的使用者資料夾並使用正斜線（Windows 上 Claude Code 會經 Git Bash 執行這個指令）：
 
 ```json
 {
@@ -130,7 +133,9 @@ claude plugin install haley-cockpit --marketplace Haley-Shen-0213/Haley_claude_m
 
 `--list` 會多顯示一行 session 清單，不需要可以拿掉。方法一、方法二都用這個寫法：方法一的外掛放在 Claude Code 的外掛快取資料夾，路徑會隨版本改變，啟動程式會自動跟上。
 
-**VS Code 擴充（選用）**：本專案不附打包好的 `.vsix`，也不會自動改你的 VS Code；要用的話自己打包並安裝（在解壓縮或 clone 後的資料夾裡執行）：
+### 裝 VS Code 擴充（選用）
+
+本專案不附打包好的 `.vsix`，也不會自動改你的 VS Code；要用的話自己打包並安裝（在解壓縮或 clone 後的資料夾裡執行）：
 
 ```
 cd vscode-session-switch
@@ -140,7 +145,58 @@ code --install-extension <上一步印出的 .vsix 路徑>
 
 安裝或升級後，在每個已開啟的 VS Code 視窗執行一次「Developer: Reload Window」。移除：`code --uninstall-extension haley-shen-0213.haley-session-switch`。完整說明與設定見 [`vscode-session-switch/README.md`](vscode-session-switch/README.md)。
 
-### 會讀寫哪些檔案
+### 移除
+
+1. 方法一：`/plugin uninstall haley-cockpit`；方法二：從 `settings.json` 刪掉 `CLAUDE_CODE_PLUGIN_DIRS`。
+2. 有設定狀態列的話，從 `settings.json` 刪掉 `statusLine`。
+3. 刪除 `~/.claude/haley-cockpit/` 資料夾。
+
+## 測試
+
+```
+claude plugin validate haley-cockpit
+claude plugin test haley-cockpit
+python -X utf8 -B -m unittest discover -s haley-cockpit/collector/tests -v
+node vscode-session-switch/test/lib-test.js
+node vscode-session-switch/test/run-test.js
+```
+
+測試資料一律用虛構名稱；測試不會碰真正的用量快取（資料夾導到暫存區，結束時刪除）。
+
+每個原始碼檔第一行的「路徑」相對於該元件自己的資料夾（`haley-cockpit/` 或 `vscode-session-switch/`）。
+
+前兩個指令需要裝好並登入 Claude Code，只在本機執行；後三個在每個 PR 由 GitHub Actions 自動執行。
+
+## 部署
+
+無。沒有伺服器，直接裝在使用者自己的 Windows 電腦；更新方式見〈[自動更新](#自動更新)〉。
+
+## 文件入口
+
+- [CHANGELOG.md](CHANGELOG.md)：每一版改了什麼（v1.4.3 起；更早的看 [Releases](https://github.com/Haley-Shen-0213/Haley_claude_mods/releases)）
+- [vscode-session-switch/README.md](vscode-session-switch/README.md)：VS Code 擴充的設定、運作方式與限制
+- [docs/計畫表.yaml](docs/計畫表.yaml)：計畫與完成證據
+- 本 repo 沒有 `AGENTS.md`、檔案地圖與規格書；行為的細節寫在下面兩節。
+
+## 判斷規則
+
+- **執行中／閒置**：Claude 看 `~/.claude/sessions/<pid>.json` 的狀態；Codex 看最後一個任務事件是不是 `task_started`；agy 看對話摘要資料庫的 `status`（`RUNNING` 或 `IDLE`），剛開、還沒開始對話的算閒置。
+- **停滯**：執行中，但超過門檻（預設 10 分鐘，可在 `/config` 調整）沒有新紀錄。
+- **預估剩餘時間**：有待辦清單時，依「已耗時 ÷ 已完成 × 未完成」估算；沒有清單顯示「無計畫」。沒有清單但有工作流程在跑時，進度改看代理的完成數。
+- **名稱與標題**：Claude 取自紀錄檔裡 Claude Code 自己產生的標題，`/rename` 取過名字的以自訂名稱為準；在 VS Code 終端機裡的 session，名稱用終端機分頁名稱（需要 VS Code 擴充）。Codex 取自 `~/.codex/session_index.jsonl` 的 thread 名稱。agy 取自對話摘要資料庫的標題。
+- **context 比例**：最後一次請求的輸入 token（含快取）除以上限，旁邊標上限（例：`84% /400k`）；上限是自動壓縮門檻，沒開自動壓縮時是模型上限，與官方狀態列的 `used_percentage` 同一個基準。狀態列輸入只給模型上限、沒給門檻，所以由同一份輸入的 token 數 ÷ 比例反推：比例是整數，一次只能算出一個區間，同一個 session 多次回報取交集，區間夠窄（比例約 10% 以上）才定出上限，取區間內最整的數；還推不出來時只顯示比例。總覽與 VS Code 側欄用同一個上限，欄寬不夠時上限寫在面板下方說明。剛 `/compact` 完、下一次請求之前留白。agy 找不到可靠的 context 上限，只顯示最後一次模型回應的輸入 token 數（`input_tokens`＋`cache_read_tokens`，例如 `182k`），不顯示比例。
+- **agy 的回合**：讀對話的步驟紀錄 `brain/<對話 id>/.system_generated/logs/transcript.jsonl`（一列一個步驟），只取步驟編號、種類、狀態、時間、token 數與工具呼叫的筆數。種類是 `USER_INPUT` 的步驟開始一回合，其他步驟依步驟編號歸到它前面最近的使用者輸入（步驟偶爾不照編號順序寫入）。呼叫數＝模型回應（`PLANNER_RESPONSE`）的次數；工具次數＝這些回應裡的工具呼叫筆數；回合裡有 `ERROR_MESSAGE` 步驟標為錯誤。最後一回合是否執行中看對話摘要資料庫的 `status`。只在面板（`/session-board`、`/turn-timeline`）解析，狀態列不讀步驟紀錄。
+- **用量**：每個 session 只知道自己最近一次回應時的數字，閒置 session 的狀態列仍會一直重畫舊數字。本工具記住每個 session 上次回報的值，值有變才代表剛收到新回應並採用，比原本低也照用（例如用了清除券之後）；值沒變的不採用。session 第一次回報時分不出新舊，比目前的數字高才採用；所以用量降低後才新開的 session，低數字最慢等下一次官方查詢（約 5 分鐘）才會出現。用量快取讀不到時不寫入、保留舊內容；內容壞掉時把壞檔改名留著再重建，兩種情況狀態列都會提示。用量是 0% 的視窗不顯示，整組都是 0% 時連組名不顯示（狀態列與 `/session-board` 相同；只影響畫面，用量快取照常記錄）。Codex 的額度從最近修改的紀錄檔讀，VS Code、子代理裡的 Codex 也算。Fable 這類模型專屬額度，由背景定期執行官方 `/usage` 取得（見免責聲明第 4 點）；同一次也更新 5 小時與 7 天，數字沒變時照樣更新時間。`/usage` 有用量的行讀不到（例如官方改了格式）時，狀態列的 Claude 那段最後會寫「/usage 有 N 行讀不到，數字可能過期」；讀不到的是 5 小時或 7 天時舊數字照留，是單一模型時先不顯示那個模型。
+- **讀取紀錄**：分段讀到檔尾也算完整（行數取聯集）；Grep／Glob 只有搜尋條件，只計次數；Bash／PowerShell 是從指令文字推測，腳本裡讀的檔看不到，也可能多列。讀過不等於讀懂，只表示內容進過 context。
+- **工作流程的代理**：官方的子代理清單不含工作流程派出的代理，所以直接讀 session 資料夾底下各代理的描述檔與對話紀錄；最後一列是結束回合的結果就算完成。
+- **Codex 的對應**：Codex 紀錄檔沒有程序編號，改用「codex.exe 啟動時間與 rollout 檔名時間相差 15 秒內」對應；用 `codex resume` 接續的舊 session 可能對應不到。
+- **agy 的對應**：agy 的命令列沒有對話 id，改用 agy 自己的日誌：每個 agy 程序寫一份 `log/cli-<啟動時間>.log`，開頭記著程序編號，建立或接續對話時記著對話 id。以「檔名時間與 agy.exe 啟動時間相差 15 秒內、日誌裡的程序編號相同」找到日誌，取最後一個對話 id；再看那個對話的鎖檔（`presence/<id>.lock`）是否被鎖住來核對，沒被鎖住就不採用。日誌對不到的程序只剩一個、沒人認領的被鎖對話也只剩一個時，用排除法配對；其他情況顯示「未對應」。檢查鎖檔只開檔讀 1 個位元組後立刻關閉，自己不上鎖，不影響 agy 取得或釋放鎖。
+- **agy 額度**：背景最多每 5 分鐘執行一次官方 `agy usage --json`（本機指令，不呼叫模型、不開對話），解析各群組的 5 小時與每週額度，已用比例＝1−剩餘比例（`remaining_fraction`），寫進用量快取的 `agy` 欄位。狀態列、`/session-board` 與 VS Code（狀態列、滑鼠說明、側欄）依 agy 給的順序顯示每一組的 5 小時與 7 天，每組前面標組名（群組名稱去掉結尾的 ` Models`，例如 `Gemini`、`Claude and GPT`）；沒有重置時間的視窗（例如沒用過的群組）只顯示比例，不顯示重置時間。VS Code 的狀態列位置有限，每組最多顯示前兩個視窗、最多三組，放不下的在滑鼠說明與側欄看得到。快取的 `windows` 欄位只為舊的讀取端保留（Gemini 那一組，沒有就第一組），畫面讀 `groups`。重置時間已過的視窗顯示「已重置」，要等下一次查詢。找不到 `agy`、執行逾時（45 秒）、結束碼不是 0、輸出解析不了、沒登入時不寫入任何額度數字，也不影響 Claude、Codex 的用量；最近一次成功查詢超過 30 分鐘（例如一直查不到）就整段不顯示。這個查詢與 Claude 的 `/usage` 背景查詢各用自己的鎖檔與時間戳，互不阻擋。
+- **編號**：依 session 啟動時間固定編號，與狀態無關；`/go`、狀態列、各面板是同一套。
+- **不列入總覽的 session**：不在終端機裡的（例如 VS Code 的 Claude 面板在背景開的），點了也切不過去。
+- **切換 Windows Terminal 分頁**：依分頁名稱對應 session 標題；分頁被改過名時用排除法或啟動順序推定（會註明），推定不出唯一一個就不切。只認 Windows Terminal；Windows 不允許背景程式搶前景，視窗不一定能自動帶到最前面。
+
+## 會讀寫哪些檔案
 
 只讀：
 
@@ -176,25 +232,15 @@ code --install-extension <上一步印出的 .vsix 路徑>
 
 除此之外，本工具自己不連網（背景查詢 Fable 額度、查新版與更新時執行的是官方 `claude` 程式，背景查詢 agy 額度時執行的是官方 `agy` 程式，見免責聲明第 4 點），也不修改任何 session 紀錄檔或專案檔案。會改的設定只有本外掛自己的欄位，都透過 Claude Code 的設定介面：第一次詢問自動更新時選了「可選」或「全自動」，會把「更新模式」改成你選的值；在 `/cockpit-config` 點選時，改的是對應的「/cockpit 開啟：…」開關。
 
-### 移除
+## 免責聲明
 
-1. 方法一：`/plugin uninstall haley-cockpit`；方法二：從 `settings.json` 刪掉 `CLAUDE_CODE_PLUGIN_DIRS`。
-2. 有設定狀態列的話，從 `settings.json` 刪掉 `statusLine`。
-3. 刪除 `~/.claude/haley-cockpit/` 資料夾。
-
-## 開發與測試
-
-```
-claude plugin validate haley-cockpit
-claude plugin test haley-cockpit
-python -X utf8 -B -m unittest discover -s haley-cockpit/collector/tests -v
-node vscode-session-switch/test/lib-test.js
-node vscode-session-switch/test/run-test.js
-```
-
-測試資料一律用虛構名稱；測試不會碰真正的用量快取（資料夾導到暫存區，結束時刪除）。
-
-每個原始碼檔第一行的「路徑」相對於該元件自己的資料夾（`haley-cockpit/` 或 `vscode-session-switch/`）。
+1. **非官方**：本專案是個人自製的工具，與 Anthropic、OpenAI、Microsoft、Google 沒有任何關係，也未經它們審核、認可或背書。Claude、Claude Code、Codex、ChatGPT、Visual Studio Code、Antigravity 等名稱與商標屬於各自的所有者。
+2. **API 可能變動**：Claude Code 的 mod（函式掛鉤外掛）API 目前是搶先體驗（early access），官方註明各版本之間可能變動而不另行通知。本專案只在 Windows 11 與〈需求〉列出的版本用過。其他版本或平台可能部分或完全無法運作。
+3. **依現狀提供，不負擔保責任**：本專案依「現狀」提供，不附任何明示或默示的保證，包括但不限於適售性、特定用途適用性與不侵權。因使用或無法使用本專案而產生的任何直接或間接損失，例如資料遺失、帳號用量或費用消耗、工作中斷、設定檔損壞，作者概不負責；使用風險由使用者自行承擔。[MIT 授權條款](LICENSE)中的免責條款同樣適用，以英文原文為準。
+4. **會讀取你的 session 紀錄**：為了顯示進度，本工具會在你的電腦上讀取 Claude Code 與 Codex 的 session 紀錄檔（`~/.claude/projects/`、`~/.codex/sessions/` 等），以及 agy 的對話摘要資料庫、日誌與步驟紀錄（`~/.gemini/antigravity-cli/`），這些檔案可能含有你的程式碼、提示與 AI 回覆。所有解析都在本機進行：本工具自己不連網、不上傳，也不修改那些紀錄檔（間接例外有三個：為了顯示 Fable 這類模型專屬額度，背景每 5 分鐘會執行一次官方的 `claude -p /usage` 指令；為了顯示 agy 的額度，背景每 5 分鐘會執行一次官方的 `agy usage --json` 指令，agy 自己每次執行會在 `~/.gemini/antigravity-cli/log/` 留一份日誌；開啟自動更新時，開啟 mod 會執行官方的 `claude plugin marketplace update` 與 `claude plugin update`。連網的都是官方程式，本工具只解析它們印出的文字，不碰你的登入憑證）。面板會在畫面上顯示 session 標題與待辦項目的文字，檔案樹會顯示你的資料夾與檔名，在共用螢幕、錄影或受管理的電腦上使用前，請自行評估風險。完整清單見〈會讀寫哪些檔案〉。
+5. **會操作你的視窗**：點選切換到 Windows Terminal 裡的 session 時，本工具會用 Windows 的 UI Automation 讀取 Windows Terminal 視窗的分頁名稱、選取對應的分頁並把視窗帶到前景。只在你主動點選或輸入 `/go` 時才會執行；找不到唯一對應的分頁時不會亂選。
+6. **數字是推算的**：用量百分比、重置倒數、預估剩餘時間與停滯判斷，都是依本機紀錄，以及各 session 最近一次收到的回應推算，可能落後，也可能與官方顯示不同。請以官方介面（例如 Claude Code 的 `/usage`）為準，不要依這些數字做計費或排程決策。
+7. **不保證維護**：本專案可能隨時停止更新，也可能不經通知修改或移除功能。
 
 ## 授權
 
