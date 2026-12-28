@@ -6,6 +6,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -616,6 +617,170 @@ class ModelUsage(unittest.TestCase):
         self.assertEqual(models["Fable"]["used"], 36.0)
         self.assertIsNone(models["Old"]["used"])
         self.assertEqual(snap["claude"]["seven_day"]["used"], 45.0)
+
+
+# 併發測試的寫入端：每個程序用自己的來源連續回報 1、2、3…，另外穿插改 tryAt；argv：編號、次數、重置時間
+_WRITER = """
+import sys
+from cockpit import usage
+usage.LOCK_WAIT = 30  # 測的是不會互相蓋掉，不測等鎖逾時
+no, times, reset = int(sys.argv[1]), int(sys.argv[2]), float(sys.argv[3])
+for i in range(1, times + 1):
+    usage.record_claude({"seven_day": {"used_percentage": i, "resets_at": reset}}, "sl:writer-%04d" % no)
+    usage.mark_usage_try(i)
+"""
+
+
+class UsageCacheSafety(unittest.TestCase):
+    """用量快取不會被清空，也不會被閒置視窗的舊數字蓋掉。"""
+    IDLE, LIVE = "sl:aaaaaaaa-0079", "sl:bbbbbbbb-0094"
+
+    def setUp(self):
+        for p in (usage.USAGE_PATH, usage.BROKEN_PATH):
+            if os.path.exists(p):
+                os.remove(p)
+        self.reset = time.time() + 3 * 86400
+        gap = mock.patch.object(usage, "READ_GAP", 0.001)
+        gap.start()
+        self.addCleanup(gap.stop)
+
+    def _report(self, used, source, reset=None):
+        usage.record_claude({"seven_day": {"used_percentage": used, "resets_at": reset or self.reset}}, source)
+
+    def _used(self):
+        return usage.snapshot(time.time())["claude"]["seven_day"]["used"]
+
+    def _raw(self):
+        with open(usage.USAGE_PATH, "rb") as f:
+            return f.read()
+
+    def _line(self, now=None):
+        now = now or time.time()
+        return statusline._ANSI.sub("", statusline.line_usage(usage.snapshot(now), now, 200))
+
+    def _failing_open(self, times):
+        """讀用量快取時前 times 次失敗，其他檔案照常。"""
+        real, left = open, [times]
+
+        def fake(path, *a, **k):
+            if os.path.abspath(str(path)) == os.path.abspath(usage.USAGE_PATH) and left[0] > 0:
+                left[0] -= 1
+                raise PermissionError(13, "另一個程序正在使用檔案")
+            return real(path, *a, **k)
+        return mock.patch("builtins.open", fake)
+
+    def test_idle_old_number_after_sources_lost(self):
+        """官方 95% 之後來源記錄不見了，閒置視窗重畫 79%：維持 95%；重畫幾次都一樣。"""
+        self._report(79, self.IDLE)
+        self._report(95, usage.OFFICIAL)
+        store = common.read_json(usage.USAGE_PATH)
+        del store["claudeSources"]
+        common.write_json_atomic(usage.USAGE_PATH, store)
+        for _ in range(3):
+            self._report(79, self.IDLE)
+            self.assertEqual(self._used(), 95)
+        self.assertEqual(common.read_json(usage.USAGE_PATH)["claudeSources"][self.IDLE]["seven_day"]["used"], 79.0)
+
+    def test_first_report_only_raises(self):
+        """第一次回報比較高才採用；同一來源之後變低代表剛收到新回應，照樣採用。"""
+        self._report(50, usage.OFFICIAL)
+        self._report(60, self.LIVE)
+        self.assertEqual(self._used(), 60)
+        self._report(40, self.IDLE)
+        self.assertEqual(self._used(), 60)
+        self._report(41, self.IDLE)
+        self.assertEqual(self._used(), 41)
+
+    def test_real_drop_and_new_window(self):
+        """用量真的降低：官方的低數字、同一視窗由高變低都馬上採用；重置時間較新的直接採用。"""
+        self._report(95, self.LIVE)
+        self._report(10, usage.OFFICIAL)
+        self.assertEqual(self._used(), 10)
+        self._report(12, self.LIVE)
+        self.assertEqual(self._used(), 12)
+        self._report(3, self.IDLE, self.reset + 7 * 86400)
+        self.assertEqual(self._used(), 3)
+
+    def test_read_fails_once(self):
+        """讀檔失敗一次：重試後照常寫入，原有內容都在。"""
+        self._report(95, usage.OFFICIAL)
+        self._report(94, self.LIVE)
+        with self._failing_open(1):
+            self.assertTrue(usage.codex_scan_due(time.time(), 0))
+        store = common.read_json(usage.USAGE_PATH)
+        self.assertEqual(store["claude"]["seven_day"]["used"], 95.0)
+        self.assertIn(self.LIVE, store["claudeSources"])
+        self.assertIn("codexScanAt", store)
+
+    def test_read_keeps_failing(self):
+        """一直讀不到：每一種寫入都放棄，檔案一個位元組都不變；狀態列要說讀不到，不能寫成還沒有資料。"""
+        self._report(95, usage.OFFICIAL)
+        before, now = self._raw(), time.time()
+        with self._failing_open(10 ** 6):
+            self._report(79, self.IDLE)
+            usage.record_usage_text({"seven_day": {"used": 1.0, "resetsAt": self.reset}, "models": {}}, now)
+            usage.mark_usage_try(now)
+            usage.mark_usage_unread(["x"])
+            usage.record_agy({"groups": []}, now)
+            usage.mark_agy_try(now)
+            usage.record_codex((now, {"primary": None}))
+            self.assertFalse(usage.codex_scan_due(now, 0))
+            line = self._line()
+        self.assertIn("用量快取讀不到", line)
+        self.assertNotIn("待第一次回應", line)
+        self.assertEqual(self._raw(), before)
+        self.assertNotIn("讀不到", self._line())
+
+    def test_missing_file_starts_empty(self):
+        """檔案真的不存在：從空的開始，不當成錯誤，也不提示。"""
+        self.assertIn("待第一次回應", self._line())
+        self._report(12, self.LIVE)
+        self.assertEqual(self._used(), 12)
+        self.assertFalse(os.path.exists(usage.BROKEN_PATH))
+        self.assertIsNone(usage.snapshot(time.time())["claude"]["notice"])
+
+    def test_broken_content_is_kept_and_shown(self):
+        """內容壞掉（半截、全是 0 位元組、不是物件）：提示、壞檔留著、重建後恢復寫入；提示過半小時消失。"""
+        for bad in (b'{"claude": {"seven_day"', b"\0" * 64, b"[1, 2]", b""):
+            with open(usage.USAGE_PATH, "wb") as f:
+                f.write(bad)
+            self.assertIn("用量快取內容壞掉", self._line())
+            self.assertEqual(self._raw(), bad)
+            self._report(94, self.LIVE)
+            with open(usage.BROKEN_PATH, "rb") as f:
+                self.assertEqual(f.read(), bad)
+            self.assertEqual(self._used(), 94)
+            self.assertIn("用量紀錄曾損壞，已重建", self._line())
+            self.assertNotIn("已重建", self._line(time.time() + usage.REBUILT_NOTICE + 60))
+
+    def test_lock_busy_gives_up(self):
+        """別的程序一直占著鎖：等到上限就放棄這次寫入，內容不變；放開後照常。"""
+        self._report(95, usage.OFFICIAL)
+        before = self._raw()
+        with common.file_lock(usage.STORE_LOCK, 1) as got, mock.patch.object(usage, "LOCK_WAIT", 0.05):
+            self.assertTrue(got)
+            self._report(96, usage.OFFICIAL)
+        self.assertEqual(self._raw(), before)
+        self._report(96, usage.OFFICIAL)
+        self.assertEqual(self._used(), 96)
+
+    def test_many_processes_lose_nothing(self):
+        """6 個程序各回報 25 次，同時有人一直在讀：每個來源的最後數字與原有的官方資料都在。"""
+        self._report(90, usage.OFFICIAL)
+        usage.record_agy({"groups": [{"name": "keep"}]}, 1)
+        env = {**os.environ, "HALEY_COCKPIT_DATA": common.DATA_DIR, "PYTHONPATH": os.path.dirname(os.path.dirname(os.path.abspath(usage.__file__)))}
+        procs = [subprocess.Popen([sys.executable, "-X", "utf8", "-B", "-c", _WRITER, str(n), "25", str(self.reset)], env=env)
+                 for n in range(6)]
+        while any(p.poll() is None for p in procs):
+            common.read_json(usage.USAGE_PATH)
+            time.sleep(0.002)
+        self.assertEqual([p.returncode for p in procs], [0] * 6)
+        store = common.read_json(usage.USAGE_PATH)
+        self.assertEqual({k: v["seven_day"]["used"] for k, v in store["claudeSources"].items()}, {"sl:writer-%04d" % n: 25.0 for n in range(6)})
+        self.assertIn("seven_day", store["claude"])
+        self.assertEqual(store["claudeUsage"]["tryAt"], 25)
+        self.assertEqual(store["agy"]["groups"], [{"name": "keep"}])
+        self.assertFalse(os.path.exists(usage.BROKEN_PATH))
 
 
 class Numbering(unittest.TestCase):

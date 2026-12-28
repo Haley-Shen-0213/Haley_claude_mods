@@ -4,11 +4,19 @@ import json
 import math
 import os
 import re
+import time
 
 from . import common
 
 USAGE_PATH = os.path.join(common.DATA_DIR, "usage.json")
 HISTORY_PATH = os.path.join(common.DATA_DIR, "usage_history.jsonl")
+BROKEN_PATH = os.path.join(common.DATA_DIR, "usage-broken.json")  # 內容壞掉的快取改名留在這裡
+STORE_LOCK = os.path.join(common.DATA_DIR, "usage.lock")
+LOCK_WAIT = 2.0             # 秒：等別的程序寫完用量快取，最多等這麼久
+READ_TRIES = 6              # 讀檔失敗時連第一次共試幾次，每次隔 READ_GAP 秒
+READ_GAP = 0.03
+WRITE_TRIES = 100           # 取代檔案失敗（別人正開著讀）時共試幾次，每次隔 0.005 秒
+REBUILT_NOTICE = 30 * 60    # 秒：快取壞掉重建後，提示顯示這麼久
 CLAUDE_WINDOWS = ("five_hour", "seven_day")
 SAMPLE_EVERY = 120          # 秒：歷史樣本最密兩分鐘一筆
 HISTORY_KEEP = 8 * 86400    # 秒：保留 8 天（7 天視窗再多一天）
@@ -20,20 +28,80 @@ OFFICIAL = "official"        # 官方 /usage：伺服器當下的數字，一律
 SOURCE_RE = re.compile(r"(sl|mod):[0-9A-Za-z-]{8,64}")
 
 
+class CacheUnreadable(Exception):
+    """用量快取存在但讀不到；broken 為真代表讀得到檔案、內容卻壞掉。"""
+
+    def __init__(self, broken):
+        super().__init__("用量快取" + ("內容壞掉" if broken else "讀不到"))
+        self.broken = broken
+
+
+def _read_store():
+    """讀用量快取。檔案真的不存在才回傳空的；讀檔失敗（例如別的程序正在取代它）或內容壞掉，短暫重試後丟出 CacheUnreadable，
+    不能當成空的：拿空內容寫回去會清掉總量與所有來源記錄。"""
+    broken = missing = False
+    for i in range(READ_TRIES):
+        if i:
+            time.sleep(READ_GAP)
+        try:
+            with open(USAGE_PATH, encoding="utf-8") as f:
+                store = json.load(f)
+            if isinstance(store, dict):
+                return store
+            broken, missing = True, False
+        except FileNotFoundError:
+            if missing:  # 連續兩次都說沒有，才算真的不存在
+                return {}
+            missing = True
+        except ValueError:
+            broken, missing = True, False
+        except OSError:
+            broken, missing = False, False
+    raise CacheUnreadable(broken)
+
+
+def _update(change):
+    """所有寫入用量快取的地方都走這裡：拿到鎖之後才讀、改、寫，多個程序同時更新也不會互相蓋掉。
+    change(store) 直接改內容，回傳 False 代表沒有變更、不用寫。拿不到鎖或讀不到檔就放棄這次寫入，舊內容原樣留著。
+    內容壞掉的檔案改名成 usage-broken.json 留著，從空的重建，並記下時間讓狀態列提示。"""
+    with common.file_lock(STORE_LOCK, LOCK_WAIT) as got:
+        if not got:
+            return False
+        rebuilt = False
+        try:
+            store = _read_store()
+        except CacheUnreadable as e:
+            if not e.broken:
+                return False
+            try:
+                os.replace(USAGE_PATH, BROKEN_PATH)
+            except OSError:
+                return False
+            store, rebuilt = {"rebuiltAt": common.now()}, True
+        if change(store) is False and not rebuilt:
+            return False
+        return common.write_json_atomic(USAGE_PATH, store, tries=WRITE_TRIES)
+
+
 def record_claude(rate_limits, source=None):
     """狀態列收到的 rate_limits 是「該 session 最近一次 API 回應」的值；閒置 session 的值會過時，但狀態列仍會一直重畫、一直回報。
     合併規則（2026-11-16 Haley 裁定 D1A）：
     - 重置時間較新代表已進入新視窗，直接取代。
     - 有來源（sl:<session>＝狀態列、mod:<session>＝mod 面板、official＝官方 /usage）時，每個來源記住自己上次回報的值；
-      值有變（或第一次回報）代表該來源剛收到伺服器的新回應，同一視窗內直接採用，比紀錄低也照用。
+      值有變代表該來源剛收到伺服器的新回應，同一視窗內直接採用，比紀錄低也照用。
       Claude 用清除券後用量會變低、重置時間不變，靠這條才降得下來。
       值沒變的是閒置 session 的重畫，不採用，避免把舊的高數字拉回去。
+    - 來源第一次回報分不出是新回應還是閒置 session 的舊數字，所以只記下來，比紀錄高才採用（2026-12-28 #44）。
     - 沒有來源（舊呼叫方式）時維持原規則：同一視窗內只增不減，取較大者。"""
     if not isinstance(rate_limits, dict):
         return
     if source is not None and source != OFFICIAL and not SOURCE_RE.fullmatch(str(source)):
         source = None
-    store = common.read_json(USAGE_PATH, {}) or {}
+    _update(lambda store: _merge_claude(store, rate_limits, source))
+
+
+def _merge_claude(store, rate_limits, source):
+    """record_claude 的合併規則；有變更才回傳 True。"""
     claude = store.get("claude") or {}
     sources = store.get("claudeSources") or {}
     now_ts = common.now()
@@ -46,23 +114,23 @@ def record_claude(rate_limits, source=None):
             new = {"used": float(w["used_percentage"]), "resetsAt": float(w.get("resets_at") or 0)}
         except (TypeError, ValueError):
             continue
-        fresh = False
+        fresh = False  # 確定是剛收到的新回應
+        first = not source  # 分不出新舊：沒有來源，或這個來源第一次回報
         if source == OFFICIAL:
             fresh = True
         elif source:
             last = (sources.get(source) or {}).get(kind)
-            fresh = last != new
-            if fresh:
+            first = last is None
+            fresh = not first and last != new
+            if last != new:
                 sources.setdefault(source, {})[kind] = new
                 changed = True
         old = claude.get(kind)
         # 官方 /usage 的重置時間只精確到分鐘、狀態列給的是整點秒數，所以兩分鐘內都算同一個視窗
         newer_window = old is None or new["resetsAt"] > old.get("resetsAt", 0) + 120
         same_window = old is not None and abs(new["resetsAt"] - old.get("resetsAt", 0)) <= 120
-        if source:
-            take = newer_window or (same_window and fresh and new["used"] != old.get("used"))
-        else:
-            take = newer_window or (same_window and new["used"] > old.get("used", 0))
+        take = newer_window or (same_window and ((fresh and new["used"] != old.get("used"))
+                                                 or (first and new["used"] > old.get("used", 0))))
         if take:
             claude[kind] = {**new, "seenAt": now_ts}
             changed = True
@@ -78,7 +146,7 @@ def record_claude(rate_limits, source=None):
     if changed:
         store["claude"] = claude
         store["claudeSources"] = sources
-        common.write_json_atomic(USAGE_PATH, store)
+    return changed
 
 
 # ---- context 上限（Haley 2026-12-12 D3 A：比例以自動壓縮門檻為準，旁邊標上限） ----
@@ -177,14 +245,17 @@ def record_session_ctx(data):
     return {**new, "at": old.get("at")}
 
 
+def _set_fields(key, fields):
+    """更新快取裡某一段（claudeUsage 或 agy）的幾個欄位，其他欄位原樣留著。"""
+    def change(store):
+        store[key] = {**(store.get(key) or {}), **fields}
+    _update(change)
+
+
 def record_usage_text(parsed, now_ts):
     """官方 /usage 的解析結果（見 usage_fetch.py）：模型專屬額度寫進 claudeUsage；
     5 小時與 7 天是伺服器現在的數字，比各 session 最近一次回應時的值新，一併併入原本的合併規則。"""
-    store = common.read_json(USAGE_PATH, {}) or {}
-    cu = store.get("claudeUsage") or {}
-    cu.update({"seenAt": now_ts, "models": parsed.get("models") or {}})
-    store["claudeUsage"] = cu
-    common.write_json_atomic(USAGE_PATH, store)
+    _set_fields("claudeUsage", {"seenAt": now_ts, "models": parsed.get("models") or {}})
     windows = {}
     for kind in CLAUDE_WINDOWS:
         w = parsed.get(kind)
@@ -195,38 +266,22 @@ def record_usage_text(parsed, now_ts):
 
 def mark_usage_try(now_ts):
     """記下最近一次嘗試重抓的時間：抓失敗時也要等一個間隔才重試，不會每次狀態列更新都去敲一次。"""
-    store = common.read_json(USAGE_PATH, {}) or {}
-    cu = store.get("claudeUsage") or {}
-    cu["tryAt"] = now_ts
-    store["claudeUsage"] = cu
-    common.write_json_atomic(USAGE_PATH, store)
+    _set_fields("claudeUsage", {"tryAt": now_ts})
 
 
 def mark_usage_unread(labels):
     """記下官方 /usage 這次有哪幾行讀不到（空清單＝全部讀得到），狀態列據此提示，不讓舊數字看起來像新的。"""
-    store = common.read_json(USAGE_PATH, {}) or {}
-    cu = store.get("claudeUsage") or {}
-    cu["unread"] = list(labels)
-    store["claudeUsage"] = cu
-    common.write_json_atomic(USAGE_PATH, store)
+    _set_fields("claudeUsage", {"unread": list(labels)})
 
 
 def record_agy(parsed, now_ts):
     """agy 額度的解析結果（見 agy_usage.py）寫進快取的 agy 欄位。只在查詢成功時呼叫；失敗時舊的內容原樣留著，不被覆寫。"""
-    store = common.read_json(USAGE_PATH, {}) or {}
-    cur = store.get("agy") or {}
-    cur.update({"seenAt": now_ts, "groups": parsed.get("groups") or []})
-    store["agy"] = cur
-    common.write_json_atomic(USAGE_PATH, store)
+    _set_fields("agy", {"seenAt": now_ts, "groups": parsed.get("groups") or []})
 
 
 def mark_agy_try(now_ts):
     """記下最近一次嘗試查 agy 額度的時間：失敗時也要等一個間隔才重試；與 Claude 的 tryAt 各記各的。"""
-    store = common.read_json(USAGE_PATH, {}) or {}
-    cur = store.get("agy") or {}
-    cur["tryAt"] = now_ts
-    store["agy"] = cur
-    common.write_json_atomic(USAGE_PATH, store)
+    _set_fields("agy", {"tryAt": now_ts})
 
 
 def record_codex(found):
@@ -234,21 +289,21 @@ def record_codex(found):
     if not found:
         return
     ts, rate = found
-    store = common.read_json(USAGE_PATH, {}) or {}
-    old = store.get("codex") or {}
-    if ts and ts > (old.get("ts") or 0):
+
+    def change(store):
+        if not ts or ts <= ((store.get("codex") or {}).get("ts") or 0):
+            return False
         store["codex"] = {"ts": ts, "rate": rate}
-        common.write_json_atomic(USAGE_PATH, store)
+    _update(change)
 
 
 def codex_scan_due(now_ts, every):
     """距離上次翻 rollout 超過 every 秒才回 True，並記下這次的時間（多個狀態列同時跑時，最多一個去翻）。"""
-    store = common.read_json(USAGE_PATH, {}) or {}
-    if now_ts - (store.get("codexScanAt") or 0) < every:
-        return False
-    store["codexScanAt"] = now_ts
-    common.write_json_atomic(USAGE_PATH, store)
-    return True
+    def change(store):
+        if now_ts - (store.get("codexScanAt") or 0) < every:
+            return False
+        store["codexScanAt"] = now_ts
+    return _update(change)
 
 
 def _codex_window(w, now_ts):
@@ -312,8 +367,15 @@ def agy_snapshot(cur, now_ts):
 
 def snapshot(now_ts):
     """目前的帳號用量。重置時間已過的視窗用量未知（下一次 API 回應才知道），used 回傳 None。"""
-    store = common.read_json(USAGE_PATH, {}) or {}
+    notice = None
+    try:
+        store = _read_store()
+        if now_ts - (store.get("rebuiltAt") or 0) < REBUILT_NOTICE:
+            notice = "用量紀錄曾損壞，已重建"
+    except CacheUnreadable as e:
+        store, notice = {}, str(e)
     out = {"claude": {}, "codex": None, "agy": agy_snapshot(store.get("agy"), now_ts)}
+    out["claude"]["notice"] = notice
     for kind in CLAUDE_WINDOWS:
         w = (store.get("claude") or {}).get(kind)
         if w:
