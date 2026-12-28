@@ -119,9 +119,9 @@ export type CockpitTurn = {
   /** 只有 agy：這一回合除了使用者輸入以外的步驟數 */
   steps?: number
 }
-export type CockpitTurns = { now: number; tzOffset: number; turns: CockpitTurn[]; tool?: 'agy'; error?: string }
+export type CockpitTurns = { now: number; tzOffset: number; turns: CockpitTurn[]; tool?: 'agy' | 'codex'; error?: string }
 /** /turn-timeline 編號 指定的對象；label 是面板標題用的「編號. 名稱（工具）」 */
-export type CockpitTurnsTarget = { tool: 'claude' | 'agy'; id: string; label: string }
+export type CockpitTurnsTarget = { tool: 'claude' | 'agy' | 'codex'; id: string; label: string }
 
 export type CockpitWorktree = {
   path: string

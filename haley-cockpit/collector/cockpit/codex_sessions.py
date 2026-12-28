@@ -11,11 +11,13 @@ from . import common
 
 SESSIONS_DIR = os.path.join(common.CODEX_DIR, "sessions")
 INDEX_PATH = os.path.join(common.CODEX_DIR, "session_index.jsonl")
-CACHE_VERSION = 2  # 2：快取多存 context 比例，舊快取重新解析一次
+CACHE_VERSION = 3  # 2：快取多存 context 比例；3：多存各回合的時間與數字。版本不同就重新解析一次
+MAX_TURNS = 400  # 快取最多留幾個回合；更舊的丟掉，但回合編號照算
 # 實測（2026-10-16）：codex.exe 啟動與主執行緒 rollout 檔名時間相差 1 秒內；審查子代理的 rollout 晚 1 秒建立，要靠 session_meta 排除
 MATCH_WINDOW = 15
 SHELLS = {"powershell.exe", "pwsh.exe", "cmd.exe", "bash.exe", "wsl.exe", "nu.exe"}
 _NAME = re.compile(r"^rollout-(\d{4})-(\d{2})-(\d{2})T(\d{2})-(\d{2})-(\d{2})-([0-9a-f-]{36})\.jsonl$")
+_ID_ONLY = re.compile(r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
 _TURN_EVENTS = {"task_started", "task_complete", "turn_aborted"}
 
 
@@ -99,7 +101,8 @@ def thread_names():
 def _new_state(path):
     return {"v": CACHE_VERSION, "path": path, "offset": 0, "lastTs": None, "running": False, "turnStart": None,
             "turns": 0, "aborted": False, "plan": None, "planStart": None, "rate": None, "rateTs": None,
-            "tokens": None, "lastErr": False, "model": None, "ctx": None, "ctxTs": None}
+            "tokens": None, "lastErr": False, "model": None, "ctx": None, "ctxTs": None,
+            "list": [], "dropped": 0, "seenTotal": None}
 
 
 def _ctx_pct(info):
@@ -119,12 +122,63 @@ def _set_plan(st, plan, ts):
     st["plan"] = items or None
 
 
+def _count(v):
+    return v if isinstance(v, int) and not isinstance(v, bool) and v > 0 else 0
+
+
+def _feed_turn(st, kind, p, ts):
+    """回合時間軸：task_started 開始一回合。只取事件種類、時間、token 數與工具呼叫的筆數，不碰訊息、參數與輸出。"""
+    pt = p.get("type")
+    turns = st["list"]
+    if kind == "event_msg" and pt == "task_started":
+        # 從別的 session 分出來的紀錄會重播舊回合，那幾行的時間戳都是分出來的那一刻；事件自己帶的 started_at、duration_ms 才是原本的時間
+        start = p["started_at"] if _count(p.get("started_at")) else ts
+        turns.append({"start": start, "end": start, "calls": 0, "out": 0, "inp": 0, "tools": 0, "err": False, "abort": False, "done": False, "rec": False})
+        if len(turns) > MAX_TURNS:
+            st["dropped"] += len(turns) - MAX_TURNS
+            del turns[:len(turns) - MAX_TURNS]
+        return
+    if not turns:
+        return
+    turn = turns[-1]
+    if kind == "token_usage_record" and isinstance(p.get("usage"), dict):
+        # 每次模型請求一筆，含壓縮對話的那次；token_count 不含壓縮，所以有這種紀錄就以它為準
+        if not turn["rec"]:
+            turn.update({"rec": True, "calls": 0, "out": 0, "inp": 0})
+        turn["calls"] += 1
+        turn["out"] += _count(p["usage"].get("output_tokens"))
+        turn["inp"] += _count(p["usage"].get("input_tokens"))
+    elif kind == "event_msg" and pt == "token_count" and not turn["rec"]:
+        info = p.get("info") if isinstance(p.get("info"), dict) else {}
+        last = info.get("last_token_usage") if isinstance(info.get("last_token_usage"), dict) else {}
+        total = (info.get("total_token_usage") or {}).get("total_tokens") if isinstance(info.get("total_token_usage"), dict) else None
+        # 同一次回應可能回報兩次（只有額度變了）：累計沒變就不重複算
+        if last and total is not None and total != st["seenTotal"]:
+            st["seenTotal"] = total
+            turn["calls"] += 1
+            turn["out"] += _count(last.get("output_tokens"))
+            turn["inp"] += _count(last.get("input_tokens"))
+    if turn["done"]:
+        return  # 回合結束之後、下一回合開始之前的事件不延長時間
+    if ts and (turn["end"] is None or ts > turn["end"]):
+        turn["end"] = ts
+    if kind == "response_item" and str(pt).endswith("_call"):
+        turn["tools"] += 1
+    elif kind == "event_msg" and pt in ("error", "stream_error"):
+        turn["err"] = True
+    elif kind == "event_msg" and pt in ("task_complete", "turn_aborted"):
+        turn["done"], turn["abort"] = True, pt == "turn_aborted"
+        if turn["start"] and _count(p.get("duration_ms")):
+            turn["end"] = turn["start"] + p["duration_ms"] / 1000
+
+
 def _feed(st, o):
     ts = common.iso_to_epoch(o.get("timestamp"))
     if ts and (st["lastTs"] is None or ts > st["lastTs"]):
         st["lastTs"] = ts
     kind = o.get("type")
     p = o.get("payload") if isinstance(o.get("payload"), dict) else {}
+    _feed_turn(st, kind, p, ts)
     if kind == "turn_context":
         st["model"] = p.get("model") or st["model"]
     elif kind == "event_msg":
@@ -183,6 +237,29 @@ def analyze(path):
         st["offset"] += len(data)
         common.write_json_atomic(cache_path, st)
     return st
+
+
+def turn_rows(st, now_ts):
+    """回合時間軸的列，欄位與 Claude 的相同。Codex 沒有中途加入的紀錄，queued 一律 False。"""
+    rows = []
+    turns = st.get("list") or []
+    for i, t in enumerate(turns):
+        running = bool(st.get("running")) and i == len(turns) - 1
+        start = t.get("start")
+        end = now_ts if running else t.get("end")
+        rows.append({"index": (st.get("dropped") or 0) + i + 1, "start": start,
+                     "seconds": max(0.0, end - start) if start and end else 0.0,
+                     "calls": t["calls"], "outputTokens": t["out"], "inputTokens": t["inp"], "tools": t["tools"],
+                     "interrupted": t["abort"], "error": t["err"], "queued": False, "running": running})
+    return rows
+
+
+def turns_for(thread_id, now_ts):
+    """cockpit_cli.py turns --tool codex：這個 session 的回合；id 格式不對或找不到紀錄檔回傳 None。"""
+    if not _ID_ONLY.match(thread_id or ""):
+        return None
+    found = glob.glob(os.path.join(glob.escape(SESSIONS_DIR), "*", "*", "*", f"rollout-*-{thread_id}.jsonl"))
+    return turn_rows(analyze(found[0]), now_ts) if found else None
 
 
 def tail_state(path):
