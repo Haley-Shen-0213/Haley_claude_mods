@@ -10,7 +10,7 @@
 # - 測試指令不是 pytest：unittest 與兩支 node 測試，最後把摘要寫進 $GITHUB_OUTPUT 的 summary。
 # - 不在 Actions 執行 `claude plugin validate haley-cockpit`、`claude plugin test haley-cockpit`：
 #   這兩個指令需要安裝並登入 Claude Code，runner 上沒有，也不該放登入憑證；
-#   這兩項由開發者在本機執行（README「開發與測試」一節）。
+#   這兩項由開發者在本機執行（README「測試」一節）。
 name: test
 
 on:
