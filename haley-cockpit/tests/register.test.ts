@@ -471,7 +471,7 @@ const AGY_TURNS = {
   ],
 }
 
-test('/turn-timeline 編號：agy 帶 --tool agy 與對話 id、Claude 帶 session id；Codex 與沒有的編號說明原因；不帶編號回到本 session', async ($, on) => {
+test('/turn-timeline 編號：agy 帶 --tool agy 與對話 id、Codex 帶 --tool codex、Claude 帶 session id；沒有的編號說明原因；不帶編號回到本 session', async ($, on) => {
   const calls = newCalls()
   world(on, calls)
   calls.board = { ...BOARD, sessions: [...BOARD.sessions, AGY_ROW] }
@@ -489,7 +489,8 @@ test('/turn-timeline 編號：agy 帶 --tool agy 與對話 id、Claude 帶 sessi
   expect(turnArgv().slice(-3)).toEqual(['turns', '--session', 'other'])
   expect(turnArgv()).not.toContain('--tool')
 
-  expect((await $.command.run(cmd('turn-timeline', '2'))).text ?? '').toContain('Codex')
+  await $.command.run(cmd('turn-timeline', '2'))
+  expect(turnArgv().slice(-5)).toEqual(['turns', '--tool', 'codex', '--session', 'thread-1'])
   expect((await $.command.run(cmd('turn-timeline', '9'))).text ?? '').toContain('沒有編號 9')
 
   calls.turns = undefined

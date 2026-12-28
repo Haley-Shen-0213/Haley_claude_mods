@@ -67,7 +67,7 @@ const boardState = atom({ plugin: 'haley-cockpit', key: 'board' } as const, EMPT
 const editsState = atom({ plugin: 'haley-cockpit', key: 'edits' } as const, EMPTY as CockpitLoad<CockpitEdits>)
 const editsAll = atom({ plugin: 'haley-cockpit', key: 'editsAll' } as const, false)
 const turnsState = atom({ plugin: 'haley-cockpit', key: 'turns' } as const, EMPTY as CockpitLoad<CockpitTurns>)
-// /turn-timeline 編號：時間軸看哪個 session（Claude 或 agy）；null＝本 session
+// /turn-timeline 編號：時間軸看哪個 session（Claude、Codex 或 agy）；null＝本 session
 const turnsTarget = atom({ plugin: 'haley-cockpit', key: 'turnsTarget' } as const, null as CockpitTurnsTarget | null)
 const worktreeState = atom({ plugin: 'haley-cockpit', key: 'worktrees' } as const, EMPTY as CockpitLoad<CockpitWorktrees>)
 const noticeState = atom({ plugin: 'haley-cockpit', key: 'notice' } as const, null as string | null)
@@ -114,7 +114,7 @@ async function refreshEdits($: Dollar, options: PluginOptions): Promise<void> {
 async function refreshTurns($: Dollar, options: PluginOptions): Promise<void> {
   const target = await read($, turnsTarget)
   const args = !target ? ['turns', '--session', await $.session.id()]
-    : target.tool === 'agy' ? ['turns', '--tool', 'agy', '--session', target.id]
+    : target.tool !== 'claude' ? ['turns', '--tool', target.tool, '--session', target.id]
     : ['turns', '--session', target.id]
   const r = await fetchOnce('turns', () => runCli<CockpitTurns>($, options, args))
   if (r) await update($, turnsState, merge(r, await $.clock.now()))
@@ -371,7 +371,7 @@ export const register: Register = (on, options) => {
       { name: 'agent-board', description: '本 session 的子代理與工作流程派出的代理：階段、描述、狀態、已執行時間' },
       { name: 'edit-heatmap', description: '本 session 各檔案被 Edit／Write 成功修改的次數（從紀錄檔重建）' },
       { name: 'read-map', description: '本 session 讀了哪些檔案：開場自動載入、Read 涵蓋行數、Bash／PowerShell 推測（含子代理）' },
-      { name: 'turn-timeline', description: '本 session 每回合的耗時、輸出 token、API 呼叫與工具次數；加編號（與 /go 相同）看該 Claude 或 agy session', argumentHint: '[編號]' },
+      { name: 'turn-timeline', description: '本 session 每回合的耗時、輸出 token、API 呼叫與工具次數；加編號（與 /go 相同）看該 session', argumentHint: '[編號]' },
       { name: 'worktree-map', description: '目前 repo 的 git worktree：路徑、分支、鎖定狀態' },
       { name: 'file-tree', description: '專案檔案樹：展開資料夾、點一下複製路徑（絕對或相對）' },
       { name: 'skill-board', description: '技能清單：使用者層與入口資料夾層的 skills，點一列看描述' },
@@ -401,7 +401,7 @@ export const register: Register = (on, options) => {
     on('command.run', { command }, async $ => ({ text: (await openPane($, key, options)).text }))
   }
 
-  // /turn-timeline：不帶參數看本 session；/turn-timeline 3 看編號 3（與 /go 同一套編號）的 Claude 或 agy session
+  // /turn-timeline：不帶參數看本 session；/turn-timeline 3 看編號 3（與 /go 同一套編號）的 session
   on('command.run', { command: 'turn-timeline' }, async ($, e) => {
     const arg = e.args.trim()
     let target: CockpitTurnsTarget | null = null
@@ -411,7 +411,6 @@ export const register: Register = (on, options) => {
       if (!('data' in r)) return { text: `讀取 session 清單失敗：${r.error}` }
       const s = r.data.sessions.find(x => x.no === Number(arg))
       if (!s) return { text: `沒有編號 ${arg}；輸入 /go 看目前的編號。` }
-      if (s.tool === 'codex') return { text: `編號 ${arg} 是 Codex session：回合時間軸目前只支援 Claude 與 agy。` }
       if (!s.id) return { text: `編號 ${arg} 還沒對應到對話，看不到回合。` }
       if (!(s.tool === 'claude' && s.id === (await $.session.id()))) {
         target = { tool: s.tool, id: s.id, label: `${s.no}. ${s.terminal || s.title || s.project}（${toolLabel(s.tool)}）` }

@@ -6,7 +6,7 @@ import json
 import os
 import sys
 
-from cockpit import agy_sessions, agy_usage, board, claude_sessions, common, skills, updater, usage, usage_fetch, workflows
+from cockpit import agy_sessions, agy_usage, board, claude_sessions, codex_sessions, common, skills, updater, usage, usage_fetch, workflows
 from cockpit.winproc import Processes
 
 
@@ -45,14 +45,15 @@ def cmd_edits(args):
 
 
 def cmd_turns(args):
-    if args.tool == "agy":
-        # agy：--session 給對話 id（總覽 agy 列的 id），讀它的步驟紀錄；輸出欄位與 Claude 相同，另多 steps
+    if args.tool != "claude":
+        # --session 給總覽那一列的 id（agy 的對話 id、Codex 的 thread id）；輸出欄位與 Claude 相同，agy 另多 steps
         now_ts = common.now()
-        rows = agy_sessions.turns_for(args.session[0], now_ts)
+        source = agy_sessions if args.tool == "agy" else codex_sessions
+        rows = source.turns_for(args.session[0], now_ts)
+        out = {"now": now_ts, "tzOffset": board.tz_offset(), "tool": args.tool, "turns": rows or []}
         if rows is None:
-            return {"now": now_ts, "tzOffset": board.tz_offset(), "tool": "agy", "turns": [],
-                    "error": "找不到這個 agy 對話的步驟紀錄"}
-        return {"now": now_ts, "tzOffset": board.tz_offset(), "tool": "agy", "turns": rows}
+            out["error"] = "找不到這個 agy 對話的步驟紀錄" if args.tool == "agy" else "找不到這個 Codex session 的紀錄檔"
+        return out
     found = _session_paths(args.session, False)
     if not found:
         return {"now": common.now(), "turns": [], "error": "找不到這個 session 的紀錄檔"}
@@ -99,8 +100,8 @@ def main():
     r = sub.add_parser("reads", help="讀取紀錄")
     r.add_argument("--session", action="append", required=True)
     t = sub.add_parser("turns", help="回合時間軸")
-    t.add_argument("--session", action="append", required=True, help="Claude 的 session id；--tool agy 時是 agy 的對話 id")
-    t.add_argument("--tool", choices=("claude", "agy"), default="claude", help="哪一種 session（預設 claude）")
+    t.add_argument("--session", action="append", required=True, help="Claude 的 session id；--tool agy 時是 agy 的對話 id，--tool codex 時是 Codex 的 thread id")
+    t.add_argument("--tool", choices=("claude", "agy", "codex"), default="claude", help="哪一種 session（預設 claude）")
     sub.add_parser("usage-refresh", help="背景重抓各模型的額度（執行官方 /usage 並解析；一般由總覽自動觸發）")
     sub.add_parser("agy-usage-refresh", help="背景重抓 agy 的額度（執行官方 agy usage --json 並解析；一般由總覽自動觸發）")
     su = sub.add_parser("startup", help="mod 載入時：改寫狀態列啟動程式；市集安裝且加 --check 時查新版")

@@ -12,7 +12,7 @@
 ## 現況
 
 - 可以使用：面板、狀態列、VS Code 擴充都能用，只支援 Windows。最後核對日期：2026-12-28。
-- 還不支援：`/turn-timeline` 看不了 Codex 的 session（[#26](https://github.com/Haley-Shen-0213/Haley_claude_mods/issues/26)）；技能清單只列 agy 使用者層的 skills（[#24](https://github.com/Haley-Shen-0213/Haley_claude_mods/issues/24)、[#25](https://github.com/Haley-Shen-0213/Haley_claude_mods/issues/25)）。
+- 還沒做的功能列在[開著的工單](https://github.com/Haley-Shen-0213/Haley_claude_mods/issues)。
 - 最新版本：[Releases](https://github.com/Haley-Shen-0213/Haley_claude_mods/releases)。
 - 進度：[計畫表](docs/計畫表.yaml)與[工單](https://github.com/Haley-Shen-0213/Haley_claude_mods/issues)。看板沒有公開。
 
@@ -30,7 +30,7 @@
 | `/agent-board` | 子代理與工作流程派出的代理：依階段分組，顯示進度、狀態與已執行時間。<br><br><img src="docs/acceptance/04-agent-board.png" alt="/agent-board：工作流程的代理清單" width="720"> |
 | `/edit-heatmap` | 本 session 各檔案被 Edit／Write 修改的次數排行。<br><br><img src="docs/acceptance/05-edit-heatmap.png" alt="/edit-heatmap：編輯熱點" width="720"> |
 | `/read-map` | 本 session（含子代理）讀了哪些檔案：開場自動載入的規範檔、Read 工具的次數與涵蓋行數（完整／部分）、Bash／PowerShell 從指令文字推測的讀檔、Grep／Glob 次數。 |
-| `/turn-timeline` | 本 session 每個回合的耗時、輸出 token、API 呼叫與工具次數。`/turn-timeline 3` 看編號 3（與 `/go` 相同）的 Claude 或 agy session；agy 的「呼叫」是模型回應的次數。Codex 目前不支援。<br><br><img src="docs/acceptance/06-turn-timeline.png" alt="/turn-timeline：回合時間軸" width="720"> |
+| `/turn-timeline` | 本 session 每個回合的耗時、輸出 token、API 呼叫與工具次數。`/turn-timeline 3` 看編號 3（與 `/go` 相同）的 Claude、Codex 或 agy session；agy 的「呼叫」是模型回應的次數，Codex 的是模型請求的次數（含壓縮對話那次）。<br><br><img src="docs/acceptance/06-turn-timeline.png" alt="/turn-timeline：回合時間軸" width="720"> |
 | `/worktree-map` | 目前 repo 的 git worktree、分支與 HEAD，標出本 session 所在的那一個。<br><br><img src="docs/acceptance/07-worktree-map.png" alt="/worktree-map：git worktree 對照" width="720"> |
 | `/file-tree` | 專案檔案樹：點資料夾展開，點檔名或「複製」複製路徑（絕對或相對）。<br><br><img src="docs/acceptance/02-file-tree.png" alt="/file-tree：專案檔案樹" width="720"> |
 | `/skill-board` | 技能清單：列出使用者層（`~/.claude/skills`）與入口資料夾層（開 session 的資料夾底下 `.claude/skills`）的 skills，點一列展開或收合描述。設定打開「技能清單：也列 Codex 的 skills」時，另外列出 `~/.agents/skills`；打開「技能清單：也列 agy 的 skills」時，另外列出 agy 的使用者層 `~/.gemini/config/skills`（兩個都預設關）。 |
@@ -185,6 +185,7 @@ node vscode-session-switch/test/run-test.js
 - **預估剩餘時間**：有待辦清單時，依「已耗時 ÷ 已完成 × 未完成」估算；沒有清單顯示「無計畫」。沒有清單但有工作流程在跑時，進度改看代理的完成數。
 - **名稱與標題**：Claude 取自紀錄檔裡 Claude Code 自己產生的標題，`/rename` 取過名字的以自訂名稱為準；在 VS Code 終端機裡的 session，名稱用終端機分頁名稱（需要 VS Code 擴充）。Codex 取自 `~/.codex/session_index.jsonl` 的 thread 名稱。agy 取自對話摘要資料庫的標題。
 - **context 比例**：最後一次請求的輸入 token（含快取）除以上限，旁邊標上限（例：`84% /400k`）；上限是自動壓縮門檻，沒開自動壓縮時是模型上限，與官方狀態列的 `used_percentage` 同一個基準。狀態列輸入只給模型上限、沒給門檻，所以由同一份輸入的 token 數 ÷ 比例反推：比例是整數，一次只能算出一個區間，同一個 session 多次回報取交集，區間夠窄（比例約 10% 以上）才定出上限，取區間內最整的數；還推不出來時只顯示比例。總覽與 VS Code 側欄用同一個上限，欄寬不夠時上限寫在面板下方說明。剛 `/compact` 完、下一次請求之前留白。agy 找不到可靠的 context 上限，只顯示最後一次模型回應的輸入 token 數（`input_tokens`＋`cache_read_tokens`，例如 `182k`），不顯示比例。
+- **Codex 的回合**：讀 session 的紀錄檔 `rollout-*.jsonl`，`task_started` 事件開始一回合，`task_complete` 或 `turn_aborted` 結束；只取事件種類、時間、token 數與工具呼叫的筆數。呼叫數與 token 數以 `token_usage_record`（每次模型請求一筆）為準，舊版 Codex 沒有這種紀錄時改看 `token_count` 事件。工具次數＝種類以 `_call` 結尾的項目數；Codex 一次工具呼叫裡執行好幾個指令仍算一次。它的子代理寫在另外的檔案，不算在內。沒有結束事件的最後一回合算執行中，所以 Codex 在回合中途被關掉時，已開著的時間軸會一直顯示執行中。
 - **agy 的回合**：讀對話的步驟紀錄 `brain/<對話 id>/.system_generated/logs/transcript.jsonl`（一列一個步驟），只取步驟編號、種類、狀態、時間、token 數與工具呼叫的筆數。種類是 `USER_INPUT` 的步驟開始一回合，其他步驟依步驟編號歸到它前面最近的使用者輸入（步驟偶爾不照編號順序寫入）。呼叫數＝模型回應（`PLANNER_RESPONSE`）的次數；工具次數＝這些回應裡的工具呼叫筆數；回合裡有 `ERROR_MESSAGE` 步驟標為錯誤。最後一回合是否執行中看對話摘要資料庫的 `status`。只在面板（`/session-board`、`/turn-timeline`）解析，狀態列不讀步驟紀錄。
 - **用量**：每個 session 只知道自己最近一次回應時的數字，閒置 session 的狀態列仍會一直重畫舊數字。本工具記住每個 session 上次回報的值，值有變才代表剛收到新回應並採用，比原本低也照用（例如用了清除券之後）；值沒變的不採用。session 第一次回報時分不出新舊，比目前的數字高才採用；所以用量降低後才新開的 session，低數字最慢等下一次官方查詢（約 5 分鐘）才會出現。用量快取讀不到時不寫入、保留舊內容；內容壞掉時把壞檔改名留著再重建，兩種情況狀態列都會提示。用量是 0% 的視窗不顯示，整組都是 0% 時連組名不顯示（狀態列與 `/session-board` 相同；只影響畫面，用量快取照常記錄）。Codex 的額度從最近修改的紀錄檔讀，VS Code、子代理裡的 Codex 也算。Fable 這類模型專屬額度，由背景定期執行官方 `/usage` 取得（見免責聲明第 4 點）；同一次也更新 5 小時與 7 天，數字沒變時照樣更新時間。`/usage` 有用量的行讀不到（例如官方改了格式）時，狀態列的 Claude 那段最後會寫「/usage 有 N 行讀不到，數字可能過期」；讀不到的是 5 小時或 7 天時舊數字照留，是單一模型時先不顯示那個模型。
 - **讀取紀錄**：分段讀到檔尾也算完整（行數取聯集）；Grep／Glob 只有搜尋條件，只計次數；Bash／PowerShell 是從指令文字推測，腳本裡讀的檔看不到，也可能多列。讀過不等於讀懂，只表示內容進過 context。
@@ -221,7 +222,7 @@ node vscode-session-switch/test/run-test.js
 - `usage-broken.json`：`usage.json` 內容壞掉時改名留下的那一份（只留最近一次）
 - `ctx/<session>.json`：各 Claude session 的狀態列回報的 context 比例、上限（自動壓縮門檻或模型上限）與花費（每個 session 一個小檔，可隨時刪除）
 - `terminals/terminals-<程序編號>.json`：VS Code 擴充回報的終端機名稱（每個 VS Code 視窗一份，關閉視窗時刪除）
-- `cache/`：紀錄檔的增量解析結果（數字、待辦文字、讀寫過的檔案路徑、工作流程代理的進度；agy 日誌的程序編號、對話 id、工作區路徑；agy 步驟紀錄的各回合時間與數字）
+- `cache/`：紀錄檔的增量解析結果（數字、待辦文字、讀寫過的檔案路徑、工作流程代理的進度；agy 日誌的程序編號、對話 id、工作區路徑；Codex 紀錄與 agy 步驟紀錄的各回合時間與數字）
 - `switch-request.json`、`switch-ack.json`：和 VS Code 擴充交換的切換請求與回覆
 - `switch-context.json`、`switch-context-vscode-<程序編號>.json`：交給 Windows Terminal 切換程式的脈絡（目標與其他 session 的分頁名稱、程序編號、啟動時間）
 - `usage-refresh.lock`：背景查詢 Fable 額度時的鎖，避免同時啟動兩個
